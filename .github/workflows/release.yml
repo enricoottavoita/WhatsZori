@@ -1,7 +1,7 @@
 name: release
 
 # Every push to main checks the app version (build/config.yml). When there's no GitHub release for
-# it yet, this builds Windows and Linux and publishes release v<version> with the files.
+# it yet, this builds Windows, Linux and macOS and publishes release v<version> with the files.
 # To release: `node scripts/version.mjs set 1.2.3`, optionally write docs/releases/v1.2.3.md,
 # commit and push to main.
 
@@ -51,6 +51,7 @@ jobs:
         include:
           - os: windows-latest
           - os: ubuntu-24.04
+          - os: macos-latest
     runs-on: ${{ matrix.os }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -89,7 +90,14 @@ jobs:
           go test . ./internal/...
 
       - name: Build
+        if: runner.os != 'macOS'
         run: wails3 build
+
+      # one .app for Apple silicon and Intel, ad-hoc signed (not notarized: that's the paid
+      # Apple Developer account), in a styled .dmg
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        run: wails3 task darwin:package:dmg
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
@@ -116,6 +124,22 @@ jobs:
           cp LICENSE.md "stage/$n/"
           sed "s/{{version}}/$VERSION/g" build/release/README.txt > "stage/$n/README.txt"
           tar -C stage -czf "out/$n.tar.gz" "$n"
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          n="WhatsZori-$VERSION-macos-universal"
+          app=bin/WhatsZori.app
+          # the app must say the version it's released as, and run on both kinds of Mac
+          pv=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$app/Contents/Info.plist")
+          [ "$pv" = "$VERSION" ] || { echo "the app says $pv, the release is $VERSION"; exit 1; }
+          archs=$(lipo -archs "$app/Contents/MacOS/WhatsZori")
+          [ "$archs" = "x86_64 arm64" ] || { echo "the app is built for $archs"; exit 1; }
+          codesign --verify --deep --strict "$app"
+          mkdir -p out
+          cp bin/WhatsZori.dmg "out/$n.dmg"
+          # the in-app updater installs from the zip
+          ditto -c -k --norsrc --keepParent "$app" "out/$n.zip"
 
       - uses: actions/upload-artifact@v4
         with:

@@ -3,11 +3,14 @@
 //
 // A download is only used when its SHA-256 matches the release's SHA256SUMS.txt. The running file
 // is swapped by renames (Windows lets a running exe be renamed, not overwritten): the old one
-// becomes "<name>.old" and is removed on the next start.
+// becomes "<name>.old" and is removed on the next start. On macOS the whole WhatsZori.app is
+// swapped the same way. What the app downloads itself isn't quarantined, so Gatekeeper doesn't
+// ask again after an update.
 package update
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bufio"
 	"compress/gzip"
 	"context"
@@ -118,18 +121,45 @@ func (u *Updater) assetName(version string) string {
 		return "WhatsZori-" + version + "-windows-x64.exe"
 	case "linux":
 		return "WhatsZori-" + version + "-linux-x64.tar.gz"
+	case "darwin":
+		return "WhatsZori-" + version + "-macos-universal.zip"
 	}
 	return ""
 }
 
-// canReplace: the running file can be swapped (a portable exe or our tarball's binary, not a
-// distro package under /usr).
-func (u *Updater) canReplace() bool {
+// target is what an update replaces: the running program, or on macOS the .app holding it.
+func (u *Updater) target() (string, error) {
 	exe, err := u.exe()
+	if err != nil {
+		return "", err
+	}
+	if u.goos() != "darwin" {
+		return exe, nil
+	}
+	if app := bundleOf(exe); app != "" {
+		return app, nil
+	}
+	return "", errors.New("WhatsZori isn't running from WhatsZori.app")
+}
+
+// bundleOf is the .app that exe runs from (".../X.app/Contents/MacOS/X"), or "".
+func bundleOf(exe string) string {
+	macos := filepath.Dir(exe)
+	app := filepath.Dir(filepath.Dir(macos))
+	if filepath.Base(macos) != "MacOS" || filepath.Base(filepath.Dir(macos)) != "Contents" || !strings.HasSuffix(app, ".app") {
+		return ""
+	}
+	return app
+}
+
+// canReplace: the running file can be swapped (a portable exe, our tarball's binary or an .app
+// in a folder the user can write to; not a distro package under /usr).
+func (u *Updater) canReplace() bool {
+	target, err := u.target()
 	if err != nil {
 		return false
 	}
-	f, err := os.CreateTemp(filepath.Dir(exe), ".wz-update-*")
+	f, err := os.CreateTemp(filepath.Dir(target), ".wz-update-*")
 	if err != nil {
 		return false
 	}
@@ -214,7 +244,11 @@ func (u *Updater) Install(ctx context.Context, progress Progress) (string, error
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Dir(exe)
+	target, err := u.target()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Dir(target)
 	tmp, err := os.CreateTemp(dir, ".wz-update-*")
 	if err != nil {
 		return "", fmt.Errorf("can't write next to WhatsZori: %w", err)
@@ -227,7 +261,16 @@ func (u *Updater) Install(ctx context.Context, progress Progress) (string, error
 	tmp.Close()
 
 	newBin := tmp.Name()
-	if strings.HasSuffix(name, ".tar.gz") {
+	switch {
+	case strings.HasSuffix(name, ".zip"):
+		app, staged, err := extractApp(newBin, dir, filepath.Base(target))
+		if err != nil {
+			return "", err
+		}
+		defer os.RemoveAll(staged)
+		// the new bundle's program is where the old one's was
+		return exe, swap(target, app)
+	case strings.HasSuffix(name, ".tar.gz"):
 		bin, err := extractBinary(newBin, dir)
 		if err != nil {
 			return "", err
@@ -334,10 +377,93 @@ func extractBinary(tarball, dir string) (string, error) {
 	}
 }
 
-// swap puts newBin where exe is, keeping the old one as exe+".old" until the next start.
+// extractApp unpacks our macOS zip into a new folder in dir and returns the WhatsZori.app in it
+// (renamed to name, the bundle it replaces) and the folder, for the caller to remove.
+func extractApp(zipFile, dir, name string) (app, staged string, err error) {
+	zr, err := zip.OpenReader(zipFile)
+	if err != nil {
+		return "", "", fmt.Errorf("couldn't open the download: %w", err)
+	}
+	defer zr.Close()
+	staged, err = os.MkdirTemp(dir, ".wz-update-app-*")
+	if err != nil {
+		return "", "", err
+	}
+	defer func() {
+		if err != nil {
+			os.RemoveAll(staged)
+		}
+	}()
+	var total int64
+	for _, f := range zr.File {
+		p := filepath.Clean(filepath.FromSlash(f.Name))
+		// only the bundle; no AppleDouble files, nothing outside the folder
+		if !strings.HasPrefix(p, "WhatsZori.app"+string(filepath.Separator)) || strings.HasPrefix(filepath.Base(p), "._") {
+			continue
+		}
+		dest := filepath.Join(staged, p)
+		mode := f.Mode()
+		if mode.IsDir() {
+			if err := os.MkdirAll(dest, 0o755); err != nil {
+				return "", "", err
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			return "", "", err
+		}
+		r, err := f.Open()
+		if err != nil {
+			return "", "", err
+		}
+		if mode&os.ModeSymlink != 0 {
+			to, err := io.ReadAll(io.LimitReader(r, 4096))
+			r.Close()
+			if err != nil {
+				return "", "", err
+			}
+			// links stay inside the bundle
+			if in := filepath.Join(filepath.Dir(p), string(to)); filepath.IsAbs(string(to)) || !strings.HasPrefix(in, "WhatsZori.app"+string(filepath.Separator)) {
+				return "", "", fmt.Errorf("the archive has a link out of the app: %s", f.Name)
+			}
+			if err := os.Symlink(string(to), dest); err != nil {
+				return "", "", err
+			}
+			continue
+		}
+		out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode.Perm()|0o600)
+		if err != nil {
+			r.Close()
+			return "", "", err
+		}
+		n, err := io.Copy(out, io.LimitReader(r, maxDownload-total+1))
+		r.Close()
+		out.Close()
+		if err != nil {
+			return "", "", err
+		}
+		if total += n; total > maxDownload {
+			return "", "", errors.New("the app in the download is far bigger than expected")
+		}
+	}
+	src := filepath.Join(staged, "WhatsZori.app")
+	if st, err := os.Stat(filepath.Join(src, "Contents", "MacOS", "WhatsZori")); err != nil || !st.Mode().IsRegular() {
+		return "", "", errors.New("the archive has no WhatsZori.app")
+	}
+	app = filepath.Join(staged, name)
+	if app != src {
+		if err := os.Rename(src, app); err != nil {
+			return "", "", err
+		}
+	}
+	return app, staged, nil
+}
+
+// swap puts newBin (a file, or on macOS an .app) where exe is, keeping the old one as
+// exe+".old" until the next start.
 func swap(exe, newBin string) error {
 	old := exe + ".old"
-	_ = os.Remove(old)
+	_ = os.RemoveAll(old)
 	if err := os.Rename(exe, old); err != nil {
 		return fmt.Errorf("couldn't move the running WhatsZori aside: %w", err)
 	}
@@ -349,10 +475,13 @@ func swap(exe, newBin string) error {
 	return nil
 }
 
-// Cleanup removes what the last update left (the old program), quietly.
+// Cleanup removes what the last update left (the old program or .app), quietly.
 func Cleanup() {
 	if exe, err := os.Executable(); err == nil {
 		_ = os.Remove(exe + ".old")
+		if app := bundleOf(exe); app != "" {
+			_ = os.RemoveAll(app + ".old")
+		}
 	}
 }
 

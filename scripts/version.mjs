@@ -18,6 +18,7 @@ const COPIES = [
   ['build/config.yml', /^ {2}version: "([^"]+)"$/m, 1],
   ['build/windows/info.json', /"(?:file_version|product_version|FileVersion|ProductVersion)": "([^"]+)"/g, 4],
   ['build/linux/nfpm/nfpm.yaml', /^version: "([^"]+)"$/m, 1],
+  ['build/darwin/Info.plist', /<key>CFBundle(?:Short)?(?:Version|VersionString)<\/key>\s*<string>([^<]+)<\/string>/g, 2],
   ['internal/app/app.go', /^var Version = "([^"]+)"$/m, 1],
   ['frontend/package.json', /^ {2}"version": "([^"]+)"/m, 1],
   // the lock file has the project's own version twice: at the top and under packages[""]
@@ -56,7 +57,12 @@ function set(version) {
   const { main } = check();
   for (const [file, re] of COPIES) {
     const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g');
-    const text = read(file).replace(g, (m) => m.replace(/"(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)"(?=[^"]*$)/, `"${version}"`));
+    // the version is the last quoted one in the match, or a plist's <string>
+    const text = read(file).replace(g, (m) =>
+      m
+        .replace(/"(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)"(?=[^"]*$)/, `"${version}"`)
+        .replace(/<string>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?<\/string>$/, `<string>${version}</string>`),
+    );
     writeFileSync(join(root, file), text);
   }
   const after = check();

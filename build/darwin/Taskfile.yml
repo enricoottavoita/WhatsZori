@@ -1,0 +1,140 @@
+version: '3'
+
+# macOS builds run on a Mac (cgo + the system WebKit). The bundle is ad-hoc signed, not notarized:
+# that needs a paid Apple Developer account, so on first launch Gatekeeper asks once
+# (System Settings > Privacy & Security > Open Anyway).
+
+includes:
+  common: ../Taskfile.yml
+
+vars:
+  # the DMG window; build/darwin/dmg-background.tiff is drawn for this size
+  DMG_WINDOW_WIDTH: 600
+  DMG_WINDOW_HEIGHT: 440
+
+tasks:
+  build:
+    summary: Builds the application binary for this Mac's architecture (or ARCH)
+    deps:
+      - task: common:go:mod:tidy
+      - task: common:build:frontend
+        vars:
+          BUILD_FLAGS:
+            ref: .BUILD_FLAGS
+          DEV:
+            ref: .DEV
+    cmds:
+      - wails3 tool prepare-macos-output --dir "{{.BIN_DIR}}"
+      - go build {{.BUILD_FLAGS}} -o "{{.OUTPUT}}"
+    vars:
+      BUILD_FLAGS: '{{if eq .DEV "true"}}{{if .EXTRA_TAGS}}-tags {{.EXTRA_TAGS}} {{end}}-buildvcs=false -gcflags=all="-l"{{else}}-tags production{{if .EXTRA_TAGS}},{{.EXTRA_TAGS}}{{end}} -trimpath -buildvcs=false -ldflags="-w -s"{{end}}'
+      DEFAULT_OUTPUT: '{{.BIN_DIR}}/{{.APP_NAME}}'
+      OUTPUT: '{{ .OUTPUT | default .DEFAULT_OUTPUT }}'
+    env:
+      GOOS: darwin
+      CGO_ENABLED: 1
+      GOARCH: '{{.ARCH | default ARCH}}'
+      CGO_CFLAGS: "-mmacosx-version-min=13.0"
+      CGO_LDFLAGS: "-mmacosx-version-min=13.0"
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+
+  build:universal:
+    summary: Builds one binary for Apple silicon and Intel Macs
+    deps:
+      - task: build
+        vars:
+          ARCH: amd64
+          OUTPUT: "{{.BIN_DIR}}/{{.APP_NAME}}-amd64"
+      - task: build
+        vars:
+          ARCH: arm64
+          OUTPUT: "{{.BIN_DIR}}/{{.APP_NAME}}-arm64"
+    cmds:
+      - lipo -create -output "{{.BIN_DIR}}/{{.APP_NAME}}" "{{.BIN_DIR}}/{{.APP_NAME}}-amd64" "{{.BIN_DIR}}/{{.APP_NAME}}-arm64"
+      - rm "{{.BIN_DIR}}/{{.APP_NAME}}-amd64" "{{.BIN_DIR}}/{{.APP_NAME}}-arm64"
+
+  package:
+    summary: Packages the application into an ad-hoc signed `.app`
+    deps:
+      - task: build
+    cmds:
+      - task: create:app:bundle
+
+  package:universal:
+    summary: The same, universal (arm64 + amd64)
+    deps:
+      - task: build:universal
+    cmds:
+      - task: create:app:bundle
+
+  package:dmg:
+    summary: A universal `.app` in a styled `.dmg`
+    deps:
+      - task: package:universal
+    cmds:
+      - task: create:dmg
+
+  create:dmg:
+    summary: Puts the `.app` in a `.dmg` with the app, an Applications link and the background
+    cmds:
+      - >-
+        wails3 tool package --format dmg --name "{{.APP_NAME}}" --out "{{.BIN_DIR}}"
+        --background build/darwin/dmg-background.tiff
+        --volume-icon build/darwin/dmg-icon.icns
+        --file-icon build/darwin/dmg-icon.icns
+        --window-width "{{.DMG_WINDOW_WIDTH}}"
+        --window-height "{{.DMG_WINDOW_HEIGHT}}"
+
+  create:app:bundle:
+    summary: Creates the `.app` bundle from the built binary
+    cmds:
+      # a fresh bundle each time, so codesign never meets stale Finder metadata
+      - test -n "{{.BIN_DIR}}" && test -n "{{.APP_NAME}}" && rm -rf -- "{{.BIN_DIR}}/{{.APP_NAME}}.app"
+      - mkdir -p "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/MacOS" "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/Resources"
+      - cp build/darwin/Assets.car build/darwin/appicon.icns "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/Resources"
+      - cp "{{.BIN_DIR}}/{{.APP_NAME}}" "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents/MacOS"
+      - cp build/darwin/Info.plist "{{.BIN_DIR}}/{{.APP_NAME}}.app/Contents"
+      - task: codesign:adhoc
+        vars: { APP: "{{.BIN_DIR}}/{{.APP_NAME}}.app" }
+
+  generate:icon:
+    summary: Compiles build/darwin/appicon.icon (Icon Composer) into Assets.car and appicon.icns
+    desc: |
+      The app icon is made in Icon Composer (in Xcode 26+: Xcode > Open Developer Tool >
+      Icon Composer), which gives it the Liquid Glass look on macOS 26. Open appicon.icon there,
+      edit, save, then run this. Assets.car carries the layered icon for macOS 26; appicon.icns is
+      the flat one older macOS shows. Both are committed, so builds don't need Xcode.
+    dir: build/darwin
+    sources:
+      - appicon.icon/**/*
+    generates:
+      - Assets.car
+      - appicon.icns
+    cmds:
+      - rm -rf .icon-out && mkdir .icon-out
+      - >-
+        xcrun actool appicon.icon --compile .icon-out --platform macosx
+        --minimum-deployment-target 13.0 --app-icon appicon
+        --output-partial-info-plist .icon-out/partial.plist
+      - mv .icon-out/Assets.car .icon-out/appicon.icns .
+      - rm -rf .icon-out
+
+  codesign:adhoc:
+    summary: Ad-hoc signs a bundle (Apple silicon won't run an unsigned one)
+    internal: true
+    cmds:
+      - xattr -cr "{{.APP}}"
+      - codesign --force --deep --sign - "{{.APP}}"
+      - codesign --verify --deep --strict "{{.APP}}"
+
+  run:
+    cmds:
+      - wails3 tool prepare-macos-output --dir "{{.BIN_DIR}}"
+      - test -n "{{.BIN_DIR}}" && test -n "{{.APP_NAME}}" && rm -rf -- "{{.BIN_DIR}}/{{.APP_NAME}}.dev.app"
+      - mkdir -p "{{.BIN_DIR}}/{{.APP_NAME}}.dev.app/Contents/MacOS" "{{.BIN_DIR}}/{{.APP_NAME}}.dev.app/Contents/Resources"
+      - cp build/darwin/Assets.car build/darwin/appicon.icns "{{.BIN_DIR}}/{{.APP_NAME}}.dev.app/Contents/Resources"
+      - cp "{{.BIN_DIR}}/{{.APP_NAME}}" "{{.BIN_DIR}}/{{.APP_NAME}}.dev.app/Contents/MacOS"
+      - cp build/darwin/Info.dev.plist "{{.BIN_DIR}}/{{.APP_NAME}}.dev.app/Contents/Info.plist"
+      - task: codesign:adhoc
+        vars: { APP: "{{.BIN_DIR}}/{{.APP_NAME}}.dev.app" }
+      - '"{{.BIN_DIR}}/{{.APP_NAME}}.dev.app/Contents/MacOS/{{.APP_NAME}}"'

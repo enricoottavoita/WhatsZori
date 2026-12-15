@@ -17,6 +17,9 @@ jobs:
           - os: ubuntu-24.04
             artifact: WhatsZori-linux-amd64
             binary: bin/WhatsZori
+          - os: macos-latest
+            artifact: WhatsZori-macos-universal
+            binary: bin/WhatsZori.dmg
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -53,7 +56,12 @@ jobs:
           go test . ./internal/...
 
       - name: Build
+        if: runner.os != 'macOS'
         run: wails3 build
+
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        run: wails3 task darwin:package:dmg
 
       - uses: actions/upload-artifact@v4
         with:

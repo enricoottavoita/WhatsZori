@@ -105,7 +105,7 @@ Not a website pretending to be an application.
 - Keyboard shortcuts and command palette.
 - System tray integration.
 - Close to tray and keep receiving messages.
-- Windows and Linux support.
+- Windows, Linux and macOS support.
 
 ## Screenshots
 
@@ -230,6 +230,11 @@ Visit [**GitHub Releases**](https://github.com/whatszori/WhatsZori/releases) for
 
 If no release is available yet, build from source.
 
+On macOS, open the `.dmg` and drag WhatsZori into Applications. The app isn't notarized by Apple,
+so the first launch is blocked: open **System Settings → Privacy & Security** and click
+**Open Anyway** (or run `xattr -dr com.apple.quarantine /Applications/WhatsZori.app`). This is
+needed once; in-app updates don't ask again.
+
 After launching, link your account using:
 
 **WhatsApp → Settings → Linked devices → Link a device**
@@ -264,7 +269,8 @@ cd WhatsZori
 wails3 build
 ```
 
-The executable will be available in `bin/`.
+The executable will be available in `bin/`. On macOS, `wails3 task darwin:package:dmg` builds
+`bin/WhatsZori.app` (Apple silicon + Intel) and `bin/WhatsZori.dmg`.
 
 Useful commands:
 
@@ -282,6 +288,7 @@ Everything is stored locally.
 |---|---|
 | Windows | `%AppData%\whatszori` |
 | Linux | `~/.config/whatszori` |
+| macOS | `~/Library/Application Support/whatszori` |
 
 Your configuration directory contains the session, SQLite database, media, themes, plugins, and stickers.
 

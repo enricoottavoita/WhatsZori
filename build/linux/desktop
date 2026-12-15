@@ -1,7 +1,7 @@
 [Desktop Entry]
 Version=1.0
 Name=WhatsZori
-Comment=Desktop WhatsApp client
+Comment=WhatsZori client (Whatsapp unofficial client)
 # The Exec line includes %u to pass the URL to the application
 Exec=/usr/local/bin/WhatsZori %u
 Terminal=false

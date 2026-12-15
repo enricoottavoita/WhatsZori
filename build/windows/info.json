@@ -1,14 +1,14 @@
 {
 	"fixed": {
-		"file_version": "1.3.0",
-		"product_version": "1.3.0"
+		"file_version": "1.4.0",
+		"product_version": "1.4.0"
 	},
 	"info": {
 		"0409": {
-			"FileVersion": "1.3.0",
-			"ProductVersion": "1.3.0",
+			"FileVersion": "1.4.0",
+			"ProductVersion": "1.4.0",
 			"CompanyName": "obzori",
-			"FileDescription": "Desktop WhatsApp client",
+			"FileDescription": "WhatsZori client (Whatsapp unofficial client)",
 			"LegalCopyright": "(c) 2026, obzori",
 			"ProductName": "WhatsZori",
 			"Comments": "Unofficial client, not affiliated with WhatsApp or Meta"

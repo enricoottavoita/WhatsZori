@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="600" height="440" viewBox="0 0 600 440">
+  <!-- The DMG window's background. Render with build/darwin/dmg-background.sh after editing.
+       Finder puts the icons' centres at y 194 (half the window height less 26), WhatsZori.app at
+       x 168 and Applications at x 432. The window's 440 includes Finder's title and tab bars
+       (30 to 70 points), so nothing that matters goes below ~360. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F7F9FD"/>
+      <stop offset="1" stop-color="#E6EDF7"/>
+    </linearGradient>
+    <radialGradient id="glowBlue">
+      <stop offset="0" stop-color="#3F70B4" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#3F70B4" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowOrange">
+      <stop offset="0" stop-color="#F4B762" stop-opacity="0.32"/>
+      <stop offset="1" stop-color="#F4B762" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="160%">
+      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#1F3A66" flood-opacity="0.08"/>
+    </filter>
+    <marker id="head" viewBox="0 0 12 12" refX="7" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M1.5 1.5 L8 6 L1.5 10.5" fill="none" stroke="#3F70B4" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <rect width="600" height="440" fill="url(#bg)"/>
+  <!-- soft brand-coloured glows -->
+  <circle cx="40" cy="20" r="240" fill="url(#glowBlue)"/>
+  <circle cx="590" cy="380" r="220" fill="url(#glowOrange)"/>
+
+  <!-- header -->
+  <g font-family="Helvetica Neue, Helvetica, Arial, sans-serif" text-anchor="middle">
+    <text x="300" y="62" font-size="24" font-weight="700" fill="#1F3A66" letter-spacing="-0.3">WhatsZori</text>
+    <text x="300" y="86" font-size="13" fill="#5B6B86">Drag the app into Applications to install it</text>
+  </g>
+
+  <!-- the drag arrow between the two icons -->
+  <path d="M236 194 Q300 170 362 194" fill="none" stroke="#3F70B4" stroke-width="3" stroke-linecap="round" stroke-dasharray="1 8" marker-end="url(#head)" opacity="0.9"/>
+
+  <!-- first-launch note: the app is ad-hoc signed, not notarized -->
+  <g filter="url(#shadow)">
+    <rect x="40" y="290" width="520" height="50" rx="12" fill="#FFFFFF" fill-opacity="0.78" stroke="#1F3A66" stroke-opacity="0.07"/>
+  </g>
+  <circle cx="64" cy="315" r="9" fill="#F4B762"/>
+  <text x="64" y="319.5" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#FFFFFF" text-anchor="middle">!</text>
+  <g font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="11.5" fill="#44546E">
+    <text x="84" y="311">If macOS says it can’t verify WhatsZori on first launch, open</text>
+    <text x="84" y="327"><tspan font-weight="700" fill="#1F3A66">System Settings › Privacy &amp; Security</tspan> and click <tspan font-weight="700" fill="#1F3A66">Open Anyway</tspan>.</text>
+  </g>
+</svg>
