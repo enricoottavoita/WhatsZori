@@ -169,3 +169,90 @@
 .wz-picker__sticker:hover .wz-picker__sticker-remove {
   display: flex;
 }
+
+/* the sticker tab's shelves: recent, mine, every pack, a new one */
+.wz-picker__shelves {
+  display: flex;
+  gap: 4px;
+  padding: var(--wz-space-2) var(--wz-space-2) var(--wz-space-1);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.wz-picker__shelf {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border: 0;
+  border-radius: var(--wz-radius-md);
+  background-color: transparent;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 28px;
+  color: var(--wz-text-secondary);
+  cursor: pointer;
+}
+
+.wz-picker__shelf:hover {
+  background-color: var(--wz-bg-hover);
+}
+
+.wz-picker__shelf[aria-selected='true'] {
+  background-color: color-mix(in srgb, var(--wz-accent) 16%, transparent);
+  color: var(--wz-accent-text);
+}
+
+.wz-picker__shelf--new {
+  border: 1px dashed var(--wz-border);
+}
+
+.wz-picker__shelf-letter {
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.wz-picker__pack-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wz-picker__pack-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.wz-picker__icon-btn {
+  display: inline-flex;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--wz-radius-sm);
+  background: transparent;
+  color: var(--wz-text-secondary);
+  cursor: pointer;
+}
+
+.wz-picker__icon-btn:hover {
+  background: var(--wz-bg-hover);
+}
+
+.wz-picker__icon-btn--danger:hover {
+  color: var(--wz-danger);
+}
+
+.wz-picker__naming {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wz-space-2);
+}
+
+.wz-picker__naming-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--wz-space-2);
+}

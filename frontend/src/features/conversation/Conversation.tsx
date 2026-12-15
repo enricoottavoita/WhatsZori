@@ -78,6 +78,8 @@ export function Conversation({ jid }: { jid: JID }) {
           <div className="wz-channel-bar">{t('Only WhatsApp can send messages here')}</div>
         ) : blocked ? (
           <BlockedBar chat={chat} />
+        ) : chat.adminsOnly ? (
+          <div className="wz-channel-bar">{t('Only admins can send messages')}</div>
         ) : (
           <Composer chat={chat} />
         )}

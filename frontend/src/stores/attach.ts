@@ -24,6 +24,8 @@ interface AttachState {
   current: number;
   // send pictures as documents, uncompressed
   asFiles: boolean;
+  // blurred for everyone until they tap it
+  spoiler: boolean;
   // sending: how many of how many
   progress: { done: number; total: number } | null;
   // the photo editor, by token
@@ -35,6 +37,7 @@ interface AttachState {
   remove(token: string): void;
   setCaption(token: string, caption: string): void;
   setAsFiles(v: boolean): void;
+  setSpoiler(v: boolean): void;
   edit(token: string | null): void;
   // the editor's result takes the original's place
   replace(token: string, blob: Blob, name: string): Promise<void>;
@@ -115,6 +118,7 @@ export const useAttach = create<AttachState>((set, get) => {
       items: [...before, ...fresh],
       current: fresh.length ? before.length : s.current,
       asFiles: keep ? s.asFiles : false,
+      spoiler: keep ? s.spoiler : false,
       editing: keep ? s.editing : null,
     });
   };
@@ -125,6 +129,7 @@ export const useAttach = create<AttachState>((set, get) => {
     items: [],
     current: 0,
     asFiles: false,
+    spoiler: false,
     progress: null,
     editing: null,
 
@@ -165,6 +170,7 @@ export const useAttach = create<AttachState>((set, get) => {
       set((s) => ({ items: s.items.map((it) => (it.token === token ? { ...it, caption } : it)) })),
 
     setAsFiles: (asFiles) => set({ asFiles }),
+    setSpoiler: (spoiler) => set({ spoiler }),
 
     edit: (editing) => set({ editing }),
 
@@ -190,6 +196,7 @@ export const useAttach = create<AttachState>((set, get) => {
       if (!jid || s.progress || s.items.length === 0) return;
       const queue = [...s.items];
       const asFiles = s.asFiles;
+      const spoiler = s.spoiler;
       set({ progress: { done: 0, total: queue.length } });
       for (const [i, it] of queue.entries()) {
         try {
@@ -205,7 +212,7 @@ export const useAttach = create<AttachState>((set, get) => {
             token = (await backend.messages.uploadAttachment(jpeg, `${base}.jpg`)).token;
             void backend.messages.dropAttachment(it.token).catch(() => {});
           }
-          const m = await backend.messages.sendAttachment(jid, token, it.caption, asFiles);
+          const m = await backend.messages.sendAttachment(jid, token, it.caption, asFiles, spoiler);
           useMessages.getState().addSent(jid, m);
           set((st) => ({
             items: st.items.filter((x) => x.token !== it.token),
@@ -230,7 +237,7 @@ export const useAttach = create<AttachState>((set, get) => {
         return;
       }
       dropAll(s.items);
-      set({ open: false, items: [], current: 0, editing: null, asFiles: false });
+      set({ open: false, items: [], current: 0, editing: null, asFiles: false, spoiler: false });
     },
   };
 });

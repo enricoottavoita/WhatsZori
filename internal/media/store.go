@@ -99,6 +99,7 @@ func (s *Store) Remove(rel string) {
 	}
 	defer root.Close()
 	_ = root.Remove(filepath.FromSlash(rel))
+	s.removeSized(rel)
 }
 
 func mediaType(t string) whatsmeow.MediaType {
@@ -153,7 +154,56 @@ func (s *Store) Ensure(ctx context.Context, pk int64) (repo.MediaRow, error) {
 	return repo.GetMedia(ctx, s.db, pk)
 }
 
+// EnsureSound makes sure an audio sticker's sound is on disk; it comes back as a media row of its
+// own (LocalPath, Mime).
+func (s *Store) EnsureSound(ctx context.Context, pk int64) (repo.MediaRow, error) {
+	row, err := repo.GetMedia(ctx, s.db, pk)
+	if err != nil {
+		return row, err
+	}
+	if !row.HasSound() {
+		return row, repo.ErrNotFound
+	}
+	part := row.SoundPart()
+	if part.LocalPath != "" && s.exists(part.LocalPath) {
+		return part, nil
+	}
+	// negative keys: the sounds, apart from the pictures
+	s.mu.Lock()
+	f, running := s.inflight[-pk]
+	if !running {
+		f = &flight{done: make(chan struct{})}
+		s.inflight[-pk] = f
+	}
+	s.mu.Unlock()
+	if !running {
+		f.err = s.fetch(ctx, part, true, func(rel string) error { return repo.SetSoundLocal(context.WithoutCancel(ctx), s.db, pk, rel) })
+		s.mu.Lock()
+		delete(s.inflight, -pk)
+		s.mu.Unlock()
+		close(f.done)
+	} else {
+		select {
+		case <-f.done:
+		case <-ctx.Done():
+			return part, ctx.Err()
+		}
+	}
+	if f.err != nil {
+		return part, f.err
+	}
+	row, err = repo.GetMedia(ctx, s.db, pk)
+	return row.SoundPart(), err
+}
+
 func (s *Store) download(ctx context.Context, row repo.MediaRow) error {
+	return s.fetch(ctx, row, false, func(rel string) error {
+		return repo.SetMediaLocal(context.WithoutCancel(ctx), s.db, row.MessagePK, rel)
+	})
+}
+
+// fetch downloads row's file and keeps it; done records where.
+func (s *Store) fetch(ctx context.Context, row repo.MediaRow, sound bool, done func(rel string) error) error {
 	var dl Downloader
 	if s.dl != nil {
 		dl = s.dl()
@@ -168,6 +218,10 @@ func (s *Store) download(ctx context.Context, row repo.MediaRow) error {
 	if err != nil {
 		if errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith404) || errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith410) ||
 			errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith403) {
+			if sound {
+				// a sticker's sound gone from the server leaves the sticker as it is
+				return ErrExpired
+			}
 			_ = repo.SetMediaState(context.WithoutCancel(ctx), s.db, row.MessagePK, repo.MediaExpired)
 			return ErrExpired
 		}
@@ -177,7 +231,7 @@ func (s *Store) download(ctx context.Context, row repo.MediaRow) error {
 	if err != nil {
 		return err
 	}
-	return repo.SetMediaLocal(context.WithoutCancel(ctx), s.db, row.MessagePK, rel)
+	return done(rel)
 }
 
 // Save writes data under a content-hashed name and returns the path relative to the media

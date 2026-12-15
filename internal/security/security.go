@@ -61,6 +61,10 @@ type file struct {
 	// the databases' key, wrapped with the password; set while they're encrypted
 	Wrapped   []byte `json:"wrapped,omitempty"`
 	Encrypted bool   `json:"encrypted"`
+	// the hidden chats' password check value, with its own salt
+	HiddenSalt  []byte `json:"hiddenSalt,omitempty"`
+	HiddenCheck []byte `json:"hiddenCheck,omitempty"`
+	HiddenKDF   kdf    `json:"hiddenKdf"`
 }
 
 type State struct {
@@ -81,6 +85,8 @@ type Guard struct {
 	last     time.Time
 	failures int
 	onLock   func()
+
+	hiddenFailures int
 }
 
 // Open reads security.json at path. A set password means WhatsZori starts locked.
@@ -285,7 +291,8 @@ func (g *Guard) Disable(pw string) error {
 	if g.f.Encrypted {
 		return ErrEncrypted
 	}
-	g.f = file{AutoLock: g.f.AutoLock}
+	// the hidden chats keep their own password
+	g.f = file{AutoLock: g.f.AutoLock, HiddenSalt: g.f.HiddenSalt, HiddenCheck: g.f.HiddenCheck, HiddenKDF: g.f.HiddenKDF}
 	g.locked = false
 	return g.save()
 }
@@ -382,4 +389,81 @@ func gcm(k []byte) (cipher.AEAD, error) {
 		return nil, err
 	}
 	return cipher.NewGCM(b)
+}
+
+// Hidden chats have their own password, kept like the lock's (an Argon2id check value only). It
+// shows them in the list; it doesn't encrypt anything.
+
+func (g *Guard) HiddenEnabled() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return len(g.f.HiddenCheck) > 0
+}
+
+func (g *Guard) checkHiddenLocked(pw string) error {
+	if len(g.f.HiddenCheck) == 0 {
+		return ErrNotEnabled
+	}
+	if g.hiddenFailures >= 5 {
+		g.mu.Unlock()
+		time.Sleep(time.Duration(min(g.hiddenFailures-4, 10)) * time.Second)
+		g.mu.Lock()
+	}
+	check, _ := derive(pw, g.f.HiddenSalt, g.f.HiddenKDF)
+	if subtle.ConstantTimeCompare(check, g.f.HiddenCheck) != 1 {
+		g.hiddenFailures++
+		return ErrWrongPassword
+	}
+	g.hiddenFailures = 0
+	return nil
+}
+
+// CheckHidden checks the hidden chats' password.
+func (g *Guard) CheckHidden(pw string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.checkHiddenLocked(pw)
+}
+
+// SetHiddenPassword sets the hidden chats' password (old is ignored the first time) or changes it.
+func (g *Guard) SetHiddenPassword(old, pw string) error {
+	if err := validPassword(pw); err != nil {
+		return err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.f.HiddenCheck) > 0 {
+		if err := g.checkHiddenLocked(old); err != nil {
+			return err
+		}
+	}
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		return err
+	}
+	prev := g.f
+	g.f.HiddenSalt = salt
+	g.f.HiddenKDF = defaultKDF
+	g.f.HiddenCheck, _ = derive(pw, salt, defaultKDF)
+	if err := g.save(); err != nil {
+		g.f = prev
+		return err
+	}
+	return nil
+}
+
+// DisableHidden removes the hidden chats' password (the caller shows the chats again first).
+func (g *Guard) DisableHidden(pw string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if err := g.checkHiddenLocked(pw); err != nil {
+		return err
+	}
+	prev := g.f
+	g.f.HiddenSalt, g.f.HiddenCheck = nil, nil
+	if err := g.save(); err != nil {
+		g.f = prev
+		return err
+	}
+	return nil
 }

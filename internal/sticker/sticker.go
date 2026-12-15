@@ -6,13 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/draw"
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
 
 	"github.com/HugoSmits86/nativewebp"
-	xdraw "golang.org/x/image/draw"
+
+	"github.com/whatszori/WhatsZori/internal/imgscale"
 	_ "golang.org/x/image/webp"
 )
 
@@ -26,7 +26,8 @@ const (
 
 var ErrNotImage = errors.New("that file isn't a picture WhatsZori can read")
 
-func isWebP(b []byte) bool {
+// IsWebP checks the RIFF/WEBP header.
+func IsWebP(b []byte) bool {
 	return len(b) >= 12 && string(b[:4]) == "RIFF" && string(b[8:12]) == "WEBP"
 }
 
@@ -37,7 +38,7 @@ func Prepare(data []byte) ([]byte, error) {
 	if len(data) == 0 || len(data) > maxInput {
 		return nil, ErrNotImage
 	}
-	if isWebP(data) {
+	if IsWebP(data) {
 		if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil &&
 			cfg.Width == Size && cfg.Height == Size && len(data) <= MaxBytes {
 			return data, nil
@@ -72,7 +73,7 @@ func Fit(img image.Image) *image.NRGBA {
 	}
 	dst := image.NewNRGBA(image.Rect(0, 0, Size, Size))
 	x, y := (Size-tw)/2, (Size-th)/2
-	xdraw.CatmullRom.Scale(dst, image.Rect(x, y, x+tw, y+th), img, b, draw.Over, nil)
+	imgscale.Scale(dst, image.Rect(x, y, x+tw, y+th), img)
 	return dst
 }
 

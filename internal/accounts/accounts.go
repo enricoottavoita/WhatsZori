@@ -73,6 +73,10 @@ type Manager struct {
 	ctx     context.Context
 	// a notification click that switched accounts, for the reloaded page to open
 	pending *domain.NotificationOpenEvent
+	// the window's page is unloaded (asleep in the tray)
+	asleep func() bool
+	// every account's unread chats together, after a change
+	onUnread func(total int)
 
 	desk *mux
 	// unread counts of the other accounts changed; coalesced
@@ -332,6 +336,9 @@ func (m *Manager) isActive(id string) bool {
 	return m.active == id
 }
 
+// All is every open account.
+func (m *Manager) All() []*core.Core { return m.all() }
+
 func (m *Manager) all() []*core.Core {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -559,6 +566,28 @@ func (m *Manager) List(ctx context.Context) []domain.Account {
 	return out
 }
 
+// SetAsleep tells the manager how to know the window's page is unloaded (asleep in the tray): a
+// notification clicked then keeps its chat for the page to take when it's loaded again.
+func (m *Manager) SetAsleep(fn func() bool) {
+	m.mu.Lock()
+	m.asleep = fn
+	m.mu.Unlock()
+}
+
+// OnUnread is told the unread chats of every account together whenever they may have changed.
+func (m *Manager) OnUnread(fn func(total int)) {
+	m.mu.Lock()
+	m.onUnread = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) pageAsleep() bool {
+	m.mu.Lock()
+	fn := m.asleep
+	m.mu.Unlock()
+	return fn != nil && fn()
+}
+
 // TakePending is the chat a notification click asked for before the page reloaded.
 func (m *Manager) TakePending() *domain.NotificationOpenEvent {
 	m.mu.Lock()
@@ -611,8 +640,21 @@ func (m *Manager) unreadLoop() {
 	for range m.poke {
 		time.Sleep(800 * time.Millisecond)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		m.o.Out.Emit(events.AccountsChanged, domain.AccountsChangedEvent{Accounts: m.List(ctx)})
+		list := m.List(ctx)
 		cancel()
+		m.o.Out.Emit(events.AccountsChanged, domain.AccountsChangedEvent{Accounts: list})
+		m.mu.Lock()
+		fn := m.onUnread
+		m.mu.Unlock()
+		if fn != nil {
+			total := 0
+			for _, a := range list {
+				if a.State == domain.AuthLoggedIn {
+					total += a.Unread
+				}
+			}
+			fn(total)
+		}
 	}
 }
 

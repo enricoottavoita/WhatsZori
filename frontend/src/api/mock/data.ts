@@ -658,6 +658,12 @@ const TAILS: Record<string, Tail> = {
         viewOnce: true,
         media: { size: 2_400_000, mime: 'video/mp4', unavailable: true },
       });
+      k.add(anna, 1.6, { text: 'Lena is getting a puppy for her birthday 🐶', spoiler: true });
+      k.add(anna, 1.5, { ...k.photo(1200, 900, 'Guess who'), spoiler: true });
+      k.add(anna, 1.2, {
+        kind: 'sticker',
+        media: { width: 512, height: 512, mime: 'image/webp', sound: true, stickerKey: 'a1b2c3d4' },
+      });
     },
   },
 
@@ -881,6 +887,17 @@ const TAILS: Record<string, Tail> = {
           lon: 28.7489,
           canceled: false,
           call: false,
+        },
+      });
+      k.add(dima, 6, {
+        kind: 'text',
+        text: '',
+        stickerPack: {
+          id: 'com.example.cats',
+          name: 'Котики',
+          publisher: 'Дима',
+          count: 12,
+          folder: 'wa-com.example.cats',
         },
       });
       k.add(dima, 4, {
@@ -1133,6 +1150,7 @@ function addCommunity(db: MockDB, now: number, pk: () => string): void {
     name: 'Announcements',
     isGroup: true,
     isAnnounce: true,
+    adminsOnly: true,
     community,
     memberCount: 212,
     pinned: false,

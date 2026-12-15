@@ -45,6 +45,7 @@ type (
 		ApplyLocalRevoke(ctx context.Context, chat string, isGroup bool, msgID string, at int64) error
 		ApplyLocalReaction(ctx context.Context, chat, msgID, emoji string, at int64) error
 		ApplyLocalVote(ctx context.Context, chat, pollID string, options [][]byte, at int64) error
+		ApplyLocalEventEdit(ctx context.Context, chat, msgID string, ev *waE2E.EventMessage, at int64) error
 	}
 	MediaSaver interface {
 		Save(data, sum []byte, mimeType, fileName string) (string, error)
@@ -134,6 +135,21 @@ func (s *Sender) prepare(ctx context.Context, chat, text string) (Client, types.
 // SendText sends text, optionally as a reply and with mentions: JIDs of group members whose
 // "@<user part>" is in the text (the app writes those tokens in place of the names it shows).
 func (s *Sender) SendText(ctx context.Context, chat, text string, replyToPK int64, mentions ...string) (domain.Message, error) {
+	return s.SendTextLink(ctx, chat, text, replyToPK, mentions, nil)
+}
+
+// LinkCard is the preview sent under a link: made by the sender, like on the phone.
+type LinkCard struct {
+	// the link as it's written in the text, and the page it led to
+	Matched, URL string
+	Title        string
+	Description  string
+	// a small JPEG, or nil
+	Thumb []byte
+}
+
+// SendTextLink is SendText with a link card (nil: none).
+func (s *Sender) SendTextLink(ctx context.Context, chat, text string, replyToPK int64, mentions []string, card *LinkCard) (domain.Message, error) {
 	text = strings.TrimRight(text, " \t\r\n")
 	if strings.TrimSpace(text) == "" {
 		return domain.Message{}, ErrEmpty
@@ -170,6 +186,22 @@ func (s *Sender) SendText(ctx context.Context, chat, text string, replyToPK int6
 		}}
 		row.QuotedID, row.QuotedSender = q.MsgID, q.SenderJID
 	}
+	if card != nil && strings.Contains(text, card.Matched) && card.Title != "" {
+		et := msg.GetExtendedTextMessage()
+		if et == nil {
+			et = &waE2E.ExtendedTextMessage{Text: proto.String(text)}
+			msg = &waE2E.Message{ExtendedTextMessage: et}
+		}
+		et.MatchedText = proto.String(card.Matched)
+		et.Title = proto.String(card.Title)
+		if card.Description != "" {
+			et.Description = proto.String(card.Description)
+		}
+		if len(card.Thumb) > 0 {
+			et.JPEGThumbnail = card.Thumb
+		}
+		et.PreviewType = waE2E.ExtendedTextMessage_NONE.Enum()
+	}
 	return s.send(ctx, cli, jid, chat, msg, row, nil)
 }
 
@@ -194,6 +226,15 @@ func (s *Sender) quote(ctx context.Context, cli Client, q repo.MessageRow) *waE2
 	return ci
 }
 
+type spoilerKey struct{}
+
+// WithSpoiler makes what's sent with ctx go behind a spoiler: blurred for the reader until tapped.
+func WithSpoiler(ctx context.Context) context.Context {
+	return context.WithValue(ctx, spoilerKey{}, true)
+}
+
+func isSpoiler(ctx context.Context) bool { v, _ := ctx.Value(spoilerKey{}).(bool); return v }
+
 // send stores the message as pending, returns it, and does the network part in the background:
 // pending -> sent here, delivered/read later from receipts.
 func (s *Sender) send(ctx context.Context, cli Client, jid types.JID, chat string, msg *waE2E.Message, row *repo.MessageRow, media *repo.MediaRow) (domain.Message, error) {
@@ -204,6 +245,14 @@ func (s *Sender) send(ctx context.Context, cli Client, jid types.JID, chat strin
 	raw, err := proto.Marshal(msg)
 	if err != nil {
 		return domain.Message{}, err
+	}
+	wire := msg
+	if isSpoiler(ctx) {
+		// stored unwrapped, like incoming ones; the secret goes on the outside, as with view once
+		row.IsSpoiler = true
+		inner := proto.Clone(msg).(*waE2E.Message)
+		inner.MessageContextInfo = nil
+		wire = &waE2E.Message{SpoilerMessage: &waE2E.FutureProofMessage{Message: inner}, MessageContextInfo: msg.MessageContextInfo}
 	}
 	id := cli.GenerateMessageID()
 	row.ChatJID, row.MsgID, row.SenderJID, row.FromMe = chat, id, s.Local.Me(ctx), true
@@ -238,7 +287,7 @@ func (s *Sender) send(ctx context.Context, cli Client, jid types.JID, chat strin
 	s.async(func() {
 		sctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
-		resp, err := cli.SendMessage(sctx, jid, msg, id)
+		resp, err := cli.SendMessage(sctx, jid, wire, id)
 		status := domain.StatusSent
 		if err != nil {
 			status = domain.StatusFailed

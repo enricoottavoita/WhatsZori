@@ -9,19 +9,18 @@ import (
 	"image/png"
 	"io/fs"
 	"log/slog"
-	"strconv"
 	"sync"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
-	"github.com/wailsapp/wails/v3/pkg/services/dock"
-	xdraw "golang.org/x/image/draw"
+
+	"github.com/whatszori/WhatsZori/internal/imgscale"
 )
 
 // tray is the notification-area icon plus the unread count on the taskbar button.
 type tray struct {
-	a    *App
-	t    *application.SystemTray
-	dock *dock.DockService
+	a     *App
+	t     *application.SystemTray
+	badge *taskbarBadge
 	// Linux docks (KDE, Dash to Dock) read the count from a D-Bus signal instead
 	launcher *launcherEntry
 
@@ -34,7 +33,7 @@ type tray struct {
 const trayIconSize = 32
 
 func newTray(a *App) *tray {
-	return &tray{a: a, dock: dock.New(), launcher: newLauncherEntry("WhatsZori.desktop")}
+	return &tray{a: a, badge: newTaskbarBadge(a), launcher: newLauncherEntry("WhatsZori.desktop")}
 }
 
 // setup builds the icon from the logo in the embedded frontend and adds the tray menu.
@@ -85,15 +84,7 @@ func (t *tray) setUnread(n int) {
 			t.t.SetTooltip(title)
 		}
 	}
-	if n > 0 {
-		label := strconv.Itoa(n)
-		if n > 99 {
-			label = "99+"
-		}
-		_ = t.dock.SetBadge(label)
-	} else {
-		_ = t.dock.RemoveBadge()
-	}
+	t.badge.set(n)
 	t.launcher.set(n)
 }
 
@@ -107,7 +98,7 @@ func plural(n int, one, many string) string {
 // encodeIcon scales the logo to tray size, with a red dot in the corner for "unread".
 func encodeIcon(src image.Image, dot bool) []byte {
 	dst := image.NewNRGBA(image.Rect(0, 0, trayIconSize, trayIconSize))
-	xdraw.CatmullRom.Scale(dst, dst.Bounds(), src, src.Bounds(), xdraw.Over, nil)
+	imgscale.Scale(dst, dst.Bounds(), src)
 	if dot {
 		// ring in the background colour first, so the dot reads on any taskbar
 		drawDisc(dst, 24, 24, 8, color.NRGBA{255, 255, 255, 255})

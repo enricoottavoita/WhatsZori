@@ -24,7 +24,8 @@ func (in *Ingester) Backfill(ctx context.Context) error {
 		{"gifs", backfillGifs},
 		// stored as "unknown" by builds that didn't know the type yet (events, business messages,
 		// album items); bump the name when a later build learns more types
-		{"recheck-unknown-1", in.recheckUnknown},
+		// 2: audio stickers, spoilers and newer polls from before whatsmeow opened their wrappers
+		{"recheck-unknown-2", in.recheckUnknown},
 	}
 	for _, f := range fixes {
 		var n int
@@ -95,8 +96,9 @@ func (in *Ingester) recheckUnknown(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 	type found struct {
-		pk  int64
-		msg *waE2E.Message
+		pk      int64
+		msg     *waE2E.Message
+		spoiler bool
 	}
 	var list []found
 	for rows.Next() {
@@ -108,7 +110,7 @@ func (in *Ingester) recheckUnknown(ctx context.Context, tx *sql.Tx) error {
 		}
 		var m waE2E.Message
 		if proto.Unmarshal(raw, &m) == nil {
-			f.msg = unwrapMore(&m)
+			f.msg, f.spoiler = unwrapMore(&m)
 			list = append(list, f)
 		}
 	}
@@ -138,8 +140,9 @@ func (in *Ingester) recheckUnknown(ctx context.Context, tx *sql.Tx) error {
 			}
 		}
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE messages SET kind = ?, body = ?, raw = ?, quoted_id = ?, quoted_sender = ?, forward_score = ? WHERE pk = ?`,
-			c.kind, c.body, raw, c.quotedID, quotedSender, c.forwardScore, f.pk); err != nil {
+			`UPDATE messages SET kind = ?, body = ?, raw = ?, quoted_id = ?, quoted_sender = ?, forward_score = ?,
+				is_spoiler = is_spoiler OR ? WHERE pk = ?`,
+			c.kind, c.body, raw, c.quotedID, quotedSender, c.forwardScore, f.spoiler, f.pk); err != nil {
 			return err
 		}
 		if c.media != nil {

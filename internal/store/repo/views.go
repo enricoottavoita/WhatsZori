@@ -2,6 +2,7 @@ package repo
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"google.golang.org/protobuf/proto"
@@ -212,6 +213,7 @@ func (v View) Messages(ctx context.Context, q DBTX, rows []MessageRow) ([]domain
 			ContentUnknown: contentUnknown(m),
 			Forwarded:      m.ForwardScore,
 			ViewOnce:       m.IsViewOnce,
+			Spoiler:        m.IsSpoiler,
 			Disappearing:   m.IsEphemeral,
 			Reactions:      []domain.Reaction{},
 			Mentions:       mentionsFor(m.PK),
@@ -219,6 +221,10 @@ func (v View) Messages(ctx context.Context, q DBTX, rows []MessageRow) ([]domain
 		}
 		if !m.IsDeleted {
 			switch m.Kind {
+			case KindText:
+				if hasLink(m.Body) {
+					dto.Link = linkPreview(m.Raw)
+				}
 			case KindContact:
 				if cards := contactCards(m.Raw); len(cards) > 0 {
 					dto.Contacts, dto.Text = cards, ""
@@ -229,6 +235,13 @@ func (v View) Messages(ctx context.Context, q DBTX, rows []MessageRow) ([]domain
 						b.Header = ""
 					}
 					dto.Business = b
+				}
+			case KindStickerPack:
+				if p := StickerPackOf(m.Raw); p != nil {
+					dto.StickerPack, dto.Text = p, ""
+					if p.Name != "" && m.Body != "" && m.Body != p.Name {
+						dto.Text = m.Body
+					}
 				}
 			case KindEvent, KindUnknown:
 				// unknown: events stored before the app knew the invite form
@@ -332,6 +345,11 @@ func mediaInfo(med MediaRow, m MessageRow) *domain.MediaInfo {
 		Gif:      m.Kind == KindGif,
 	}
 	info.Unavailable = med.State != MediaLocal && med.DirectPath == ""
+	info.Cleared = med.State == MediaCleared
+	if m.Kind == KindSticker {
+		info.Sound = med.HasSound()
+		info.StickerKey = hex.EncodeToString(med.FileSHA256)
+	}
 	for _, b := range med.Waveform {
 		info.Waveform = append(info.Waveform, float64(b)/100)
 	}
@@ -339,6 +357,10 @@ func mediaInfo(med MediaRow, m MessageRow) *domain.MediaInfo {
 }
 
 func previewText(m MessageRow) string {
+	if m.IsSpoiler {
+		// what's behind it stays there until the chat is open
+		return "Spoiler"
+	}
 	if m.Body != "" {
 		return m.Body
 	}
@@ -357,6 +379,8 @@ func previewText(m MessageRow) string {
 		return "Document"
 	case KindSticker:
 		return "Sticker"
+	case KindStickerPack:
+		return "Sticker pack"
 	}
 	return ""
 }
@@ -391,6 +415,11 @@ func (v View) chat(ctx context.Context, q DBTX, c ChatRow, contact ContactRow, l
 		Official:     c.JID == OfficialJID,
 		IsCommunity:  c.IsCommunity,
 		IsAnnounce:   c.IsAnnounce,
+		Hidden:       c.Hidden,
+		Sound:        c.Sound,
+	}
+	if c.AdminsOnly && v.Me != "" {
+		dto.AdminsOnly = !IsAdmin(ctx, q, c.JID, v.Me)
 	}
 	if c.ParentJID != "" {
 		dto.Community = &domain.CommunityRef{JID: c.ParentJID}

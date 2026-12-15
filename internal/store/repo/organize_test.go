@@ -88,9 +88,19 @@ func TestSharedPage(t *testing.T) {
 	db.ExecContext(ctx, `UPDATE messages SET kind = 'image' WHERE pk = ?`, img)
 	repo.UpsertMedia(ctx, db, repo.MediaRow{MessagePK: img, MediaType: "image"})
 
-	links, _, _ := repo.SharedPage(ctx, db, chat, repo.SharedLinks, "", 0, 10)
+	links, _, err := repo.SharedPage(ctx, db, chat, repo.SharedLinks, "", 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(links) != 2 {
 		t.Errorf("links: %d", len(links))
+	}
+	// the next page, and a search inside the links
+	if older, _, err := repo.SharedPage(ctx, db, chat, repo.SharedLinks, "", links[0].PK, 10); err != nil || len(older) != 1 {
+		t.Errorf("page 2: %d %v", len(older), err)
+	}
+	if found, _, err := repo.SharedPage(ctx, db, chat, repo.SharedLinks, "rocks", 0, 10); err != nil || len(found) != 1 {
+		t.Errorf("search: %d %v", len(found), err)
 	}
 	media, _, _ := repo.SharedPage(ctx, db, chat, repo.SharedMedia, "", 0, 10)
 	if len(media) != 1 || media[0].PK != img {

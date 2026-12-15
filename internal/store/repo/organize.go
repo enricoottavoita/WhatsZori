@@ -86,7 +86,7 @@ func DeleteChat(ctx context.Context, q DBTX, chat string) ([]string, error) {
 // are shared between identical files).
 func FileInUse(ctx context.Context, q DBTX, rel string) (bool, error) {
 	var n int
-	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM media WHERE local_path = ?`, rel).Scan(&n)
+	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM media WHERE local_path = ?1 OR sound_local_path = ?1`, rel).Scan(&n)
 	return n > 0, err
 }
 
@@ -261,21 +261,16 @@ func SharedPage(ctx context.Context, q DBTX, chat, kind, query string, beforePK 
 	if limit <= 0 || limit > 200 {
 		limit = 60
 	}
-	where := `chat_jid = ?1 AND ` + filter + ` AND NOT (is_deleted = 1 AND raw IS NULL)`
 	like := ""
 	if query = strings.TrimSpace(query); query != "" {
 		like = "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(query) + "%"
-		where += ` AND (body LIKE ?4 ESCAPE '\' OR pk IN (SELECT message_pk FROM media WHERE file_name LIKE ?4 ESCAPE '\'))`
 	}
-	var rows []MessageRow
-	var err error
-	if beforePK > 0 {
-		rows, err = scanMessages(q.QueryContext(ctx, `SELECT `+msgCols+` FROM messages WHERE `+where+`
-			AND (ts, pk) < (SELECT ts, pk FROM messages WHERE pk = ?2) ORDER BY ts DESC, pk DESC LIMIT ?3`, chat, beforePK, limit+1, like))
-	} else {
-		rows, err = scanMessages(q.QueryContext(ctx, `SELECT `+msgCols+` FROM messages WHERE `+where+`
-			ORDER BY ts DESC, pk DESC LIMIT ?3`, chat, nil, limit+1, like))
-	}
+	// every parameter appears in the SQL: SQLite drivers differ on binding ones that don't
+	rows, err := scanMessages(q.QueryContext(ctx, `SELECT `+msgCols+` FROM messages
+		WHERE chat_jid = ?1 AND `+filter+` AND NOT (is_deleted = 1 AND raw IS NULL)
+			AND (?2 = 0 OR (ts, pk) < (SELECT ts, pk FROM messages WHERE pk = ?2))
+			AND (?4 = '' OR body LIKE ?4 ESCAPE '\' OR pk IN (SELECT message_pk FROM media WHERE file_name LIKE ?4 ESCAPE '\'))
+		ORDER BY ts DESC, pk DESC LIMIT ?3`, chat, beforePK, limit+1, like))
 	if err != nil {
 		return nil, false, err
 	}

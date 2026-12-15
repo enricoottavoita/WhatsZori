@@ -67,6 +67,12 @@ func (x *mux) dispatch(r notify.Response) {
 			return
 		}
 	}
+	if opens && x.m.pageAsleep() {
+		// the page loads again when the window shows: it takes the chat from here
+		x.m.mu.Lock()
+		x.m.pending = &domain.NotificationOpenEvent{ChatJID: r.Chat, PK: r.PK, Reply: r.Action == notify.ActionReply}
+		x.m.mu.Unlock()
+	}
 	if h != nil {
 		h(r)
 	}

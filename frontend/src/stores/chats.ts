@@ -15,6 +15,10 @@ interface ChatsState {
   section: ChatSection;
   query: string;
   showArchived: boolean;
+  // hidden chats: kept out of `chats` (so no list, search, forward or badge sees them) until
+  // their password is typed; then they're in `chats` and the list shows only them
+  hiddenAway: Record<JID, Chat>;
+  showHidden: boolean;
   // chatJid -> senderJid -> senderName
   typing: Record<JID, Record<JID, string>>;
   lists: ChatList[];
@@ -32,6 +36,11 @@ interface ChatsState {
   setSection(section: ChatSection): void;
   setQuery(query: string): void;
   setShowArchived(show: boolean): void;
+  // after the password: the hidden chats come in and the list shows them
+  revealHidden(): void;
+  // back to the normal list; they go away again
+  concealHidden(): void;
+  setHidden(jid: JID, hidden: boolean): Promise<void>;
   setTyping(chatJid: JID, senderJid: JID, name: string, typing: boolean): void;
   setPresence(jid: JID, online: boolean, lastSeen: number | null): void;
   setPinned(jid: JID, pinned: boolean): Promise<void>;
@@ -67,11 +76,53 @@ export const useChats = create<ChatsState>((set, get) => {
     section: 'chats',
     query: '',
     showArchived: false,
+    hiddenAway: {},
+    showHidden: false,
     typing: {},
     lists: [],
     async load() {
       const [list, lists] = await Promise.all([backend.chats.listChats(), backend.chats.lists()]);
-      set({ chats: Object.fromEntries(list.map((c) => [c.jid, c])), lists, loaded: true });
+      const shown = get().showHidden;
+      const away = shown ? [] : list.filter((c) => c.hidden);
+      set({
+        chats: Object.fromEntries(list.filter((c) => shown || !c.hidden).map((c) => [c.jid, c])),
+        hiddenAway: Object.fromEntries(away.map((c) => [c.jid, c])),
+        lists,
+        loaded: true,
+      });
+    },
+    revealHidden: () =>
+      set((s) => ({
+        chats: { ...s.chats, ...s.hiddenAway },
+        hiddenAway: {},
+        showHidden: true,
+        showArchived: false,
+        query: '',
+      })),
+    concealHidden: () => {
+      const s = get();
+      const chats: Record<JID, Chat> = {};
+      const away: Record<JID, Chat> = { ...s.hiddenAway };
+      for (const c of Object.values(s.chats)) {
+        if (c.hidden) away[c.jid] = c;
+        else chats[c.jid] = c;
+      }
+      set({ chats, hiddenAway: away, showHidden: false, query: '' });
+      const active = useUI.getState().activeChat;
+      if (active && away[active]) useUI.getState().openChat(null);
+    },
+    async setHidden(jid, hidden) {
+      try {
+        await backend.hidden.setHidden(jid, hidden);
+      } catch (err) {
+        toastError(err);
+        return;
+      }
+      const chat = get().chats[jid] ?? get().hiddenAway[jid];
+      if (chat) get().upsert({ ...chat, hidden });
+      // hiding the open chat from the normal list closes it
+      if (hidden && !get().showHidden && useUI.getState().activeChat === jid)
+        useUI.getState().openChat(null);
     },
     setFavorite: (jid, on) =>
       patch(jid, { favorite: on }, () => backend.chats.setFavorite(jid, on)),
@@ -131,15 +182,28 @@ export const useChats = create<ChatsState>((set, get) => {
         const prev = s.chats[chat.jid];
         // presence comes through its own event, don't let a stale chat snapshot clobber it
         const merged = prev ? { ...chat, online: prev.online, lastSeen: prev.lastSeen } : chat;
-        return { chats: { ...s.chats, [chat.jid]: merged } };
+        if (chat.hidden && !s.showHidden) {
+          const chats = { ...s.chats };
+          delete chats[chat.jid];
+          return { chats, hiddenAway: { ...s.hiddenAway, [chat.jid]: merged } };
+        }
+        if (!s.hiddenAway[chat.jid]) return { chats: { ...s.chats, [chat.jid]: merged } };
+        const hiddenAway = { ...s.hiddenAway };
+        delete hiddenAway[chat.jid];
+        return { chats: { ...s.chats, [chat.jid]: merged }, hiddenAway };
       }),
     remove: (jid) =>
       set((s) => {
         const chats = { ...s.chats };
         delete chats[jid];
-        return { chats };
+        const hiddenAway = { ...s.hiddenAway };
+        delete hiddenAway[jid];
+        return { chats, hiddenAway };
       }),
-    setSection: (section) => set({ section, showArchived: false }),
+    setSection: (section) => {
+      if (get().showHidden) get().concealHidden();
+      set({ section, showArchived: false });
+    },
     setFilter: (filter) => set({ filter }),
     setQuery: (query) => set({ query }),
     setShowArchived: (showArchived) => set({ showArchived }),

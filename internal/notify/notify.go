@@ -19,6 +19,8 @@ type Settings struct {
 	// show who wrote and what; off = just "New message"
 	Preview bool
 	Sound   bool
+	// the sound to play (see package sounds); empty: the system's
+	SoundID string
 }
 
 // Toast is one notification to show.
@@ -31,6 +33,8 @@ type Toast struct {
 	// absolute path of a cached avatar, or ""
 	Avatar string
 	Silent bool
+	// which sound, when not silent: a sound id, or empty for the system's
+	Sound string
 	// reply field and "Mark as read"
 	Actions bool
 	// the chat is a group (WhatsZori's own toasts show a group icon)
@@ -135,7 +139,7 @@ func (c *Center) looking(chat string) bool {
 // Incoming is a new live message. History sync and our own messages never get here.
 func (c *Center) Incoming(m domain.Message, chat domain.Chat) {
 	s := c.o.Settings()
-	if !s.Enabled || m.FromMe || chat.Muted || m.Deleted != nil {
+	if !s.Enabled || m.FromMe || chat.Muted || chat.Hidden || m.Deleted != nil {
 		return
 	}
 	if c.looking(chat.JID) {
@@ -274,12 +278,15 @@ func (c *Center) send(t Toast) {
 
 func (c *Center) summary(body, chat string) Toast {
 	s := c.o.Settings()
-	return Toast{ID: c.nextID(), Chat: chat, Title: "WhatsZori", Body: body, Silent: !s.Sound}
+	return Toast{ID: c.nextID(), Chat: chat, Title: "WhatsZori", Body: body, Silent: !s.Sound, Sound: s.SoundID}
 }
 
 func (c *Center) messageToast(b *batch) Toast {
 	s := c.o.Settings()
-	t := Toast{ID: c.nextID(), Chat: b.chat.JID, PK: b.last.PK, Silent: !s.Sound, Actions: true, Group: b.chat.IsGroup}
+	t := Toast{ID: c.nextID(), Chat: b.chat.JID, PK: b.last.PK, Silent: !s.Sound, Sound: s.SoundID, Actions: true, Group: b.chat.IsGroup}
+	if b.chat.Sound != "" {
+		t.Sound = b.chat.Sound
+	}
 	if !s.Preview {
 		// nothing about who or what: someone looking at the screen learns only that something came
 		t.Title = "WhatsZori"
@@ -316,6 +323,9 @@ func Preview(m domain.Message) string {
 	}
 	if m.ContentUnknown {
 		return "Message"
+	}
+	if m.Spoiler {
+		return "🙈 Spoiler"
 	}
 	switch m.Kind {
 	case domain.KindContact:

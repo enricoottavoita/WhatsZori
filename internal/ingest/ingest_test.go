@@ -536,6 +536,22 @@ func TestReceiptsDriveStatus(t *testing.T) {
 	if c, _ := repo.GetChat(ctx, e.db, alice.String()); c.Unread != 1 {
 		t.Errorf("a new message after it: unread = %d", c.Unread)
 	}
+
+	// with read receipts on, the phone's read comes as a plain "read" from ourselves
+	e.handle(t, &events.Receipt{MessageSource: types.MessageSource{Chat: alice, Sender: me, IsFromMe: true}, MessageIDs: []string{"IN4"}, Timestamp: tick(), Type: types.ReceiptTypeRead})
+	if c, _ := repo.GetChat(ctx, e.db, alice.String()); c.Unread != 0 {
+		t.Errorf("unread after our own read receipt = %d", c.Unread)
+	}
+	if m := e.msg(t, alice, "OUT"); m.Status != "read" {
+		t.Errorf("our own read receipt touched our message's status: %q", m.Status)
+	}
+
+	// a reply written on the phone: what came before it is read
+	e.handle(t, text(alice, alice, "IN5", "question"))
+	e.handle(t, text(alice, me, "OUT2", "answer"))
+	if c, _ := repo.GetChat(ctx, e.db, alice.String()); c.Unread != 0 {
+		t.Errorf("unread after replying on the phone = %d", c.Unread)
+	}
 }
 
 func TestHistorySyncBatch(t *testing.T) {
@@ -859,8 +875,16 @@ func TestBackfillRecheckUnknown(t *testing.T) {
 		VideoMessage: &waE2E.VideoMessage{Seconds: proto.Uint32(3), DirectPath: proto.String("/v")},
 	}}})
 	odd, _ := proto.Marshal(&waE2E.Message{OrderMessage: &waE2E.OrderMessage{OrderID: proto.String("x")}})
+	// stored before whatsmeow opened these wrappers
+	astk, _ := proto.Marshal(&waE2E.Message{AudioStickerMessage: &waE2E.FutureProofMessage{Message: &waE2E.Message{
+		StickerMessage: &waE2E.StickerMessage{DirectPath: proto.String("/s"), Audio: &waE2E.StickerMessage_AudioMessage{
+			AudioMessage: &waE2E.AudioMessage{DirectPath: proto.String("/a")}}},
+	}}})
+	spoil, _ := proto.Marshal(&waE2E.Message{SpoilerMessage: &waE2E.FutureProofMessage{Message: &waE2E.Message{
+		Conversation: proto.String("psst")}}})
+	poll5, _ := proto.Marshal(&waE2E.Message{PollCreationMessageV5: &waE2E.PollCreationMessage{Name: proto.String("Lunch?")}})
 	repo.EnsureChat(ctx, e.db, alice.String(), false)
-	for id, r := range map[string][]byte{"TMPL": tmpl, "ALBUM": album, "CHILD": child, "ODD": odd} {
+	for id, r := range map[string][]byte{"TMPL": tmpl, "ALBUM": album, "CHILD": child, "ODD": odd, "ASTK": astk, "SPOIL": spoil, "POLL5": poll5} {
 		if _, _, err := repo.InsertMessage(ctx, e.db, &repo.MessageRow{ChatJID: alice.String(), MsgID: id, SenderJID: alice.String(), TS: 1, Kind: repo.KindUnknown, Raw: r}); err != nil {
 			t.Fatal(err)
 		}
@@ -882,5 +906,40 @@ func TestBackfillRecheckUnknown(t *testing.T) {
 	}
 	if m := e.msg(t, alice, "ODD"); m.Kind != repo.KindUnknown {
 		t.Errorf("still-unknown type changed to %q", m.Kind)
+	}
+	if m := e.msg(t, alice, "ASTK"); m.Kind != repo.KindSticker {
+		t.Errorf("audio sticker: %q", m.Kind)
+	} else if med, _ := repo.GetMedia(ctx, e.db, m.PK); !med.HasSound() {
+		t.Error("audio sticker lost its sound")
+	}
+	if m := e.msg(t, alice, "SPOIL"); m.Kind != repo.KindText || !m.IsSpoiler || m.Body != "psst" {
+		t.Errorf("spoiler: %q %v", m.Kind, m.IsSpoiler)
+	}
+	if m := e.msg(t, alice, "POLL5"); m.Kind != repo.KindPoll {
+		t.Errorf("poll v5: %q", m.Kind)
+	}
+}
+
+func TestSpoilerAndAudioSticker(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	// whatsmeow unwraps the spoiler wrapper and flags the event
+	e.handle(t, &events.Message{Info: info(alice, alice, "SPOIL"), IsSpoiler: true,
+		Message: &waE2E.Message{Conversation: proto.String("the butler did it")}})
+	m := e.msg(t, alice, "SPOIL")
+	dto, _ := repo.View{Me: me.String()}.Message(ctx, e.db, m.PK)
+	if !m.IsSpoiler || !dto.Spoiler {
+		t.Errorf("spoiler: row=%v dto=%v", m.IsSpoiler, dto.Spoiler)
+	}
+
+	e.handle(t, &events.Message{Info: info(alice, alice, "ASTK"), Message: &waE2E.Message{StickerMessage: &waE2E.StickerMessage{
+		Mimetype: proto.String("image/webp"), DirectPath: proto.String("/s"), FileSHA256: []byte{1, 2, 3},
+		Audio: &waE2E.StickerMessage_AudioMessage{AudioMessage: &waE2E.AudioMessage{
+			Mimetype: proto.String("audio/ogg"), DirectPath: proto.String("/a"), Seconds: proto.Uint32(2)}},
+	}}})
+	m = e.msg(t, alice, "ASTK")
+	dto, _ = repo.View{Me: me.String()}.Message(ctx, e.db, m.PK)
+	if dto.Media == nil || !dto.Media.Sound || dto.Media.StickerKey != "010203" {
+		t.Errorf("audio sticker: %+v", dto.Media)
 	}
 }

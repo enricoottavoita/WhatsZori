@@ -1,0 +1,9 @@
+/* a chat on its own window: the conversation fills it */
+.wz-app--chat-window {
+  height: 100%;
+}
+
+.wz-app--chat-window .wz-main {
+  flex: 1;
+  min-height: 0;
+}

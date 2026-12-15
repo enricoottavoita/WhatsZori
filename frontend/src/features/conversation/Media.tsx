@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { RoundVideo } from './RoundVideo';
-import { Captions, FileText, Image as ImageIcon, Pause, Play } from 'lucide-react';
+import { Captions, Download, FileText, Image as ImageIcon, Pause, Play } from 'lucide-react';
 import {
   backend,
   type JID,
@@ -14,6 +14,7 @@ import { fraction, seekMedia, useTranscript } from '../voice/useTranscript';
 import '../voice/Voice.css';
 import { formatDuration, formatFileSize } from '../../lib/format';
 import { useUI } from '../../stores/ui';
+import { AudioStickerButton } from '../sounds/AudioSticker';
 
 import { t } from '../../i18n';
 const MAX_W = 300;
@@ -25,6 +26,9 @@ function fit(w = 4, h = 3): { width: number; height: number } {
 }
 
 const STICKER = 160;
+
+// the pixels a picture this many CSS px wide needs on this screen
+const devicePx = (cssWidth: number) => Math.ceil(cssWidth * (window.devicePixelRatio || 1));
 
 function stickerBox(w = 1, h = 1): { width: number; height: number } {
   const s = Math.min(STICKER / w, STICKER / h);
@@ -74,6 +78,7 @@ function Visual({
         aria-label={kind === 'video' ? `Video, ${formatDuration(media.duration ?? 0)}` : t('Photo')}
       >
         <Placeholder kind={kind} />
+        {kind === 'sticker' && media.sound && <AudioStickerButton pk={pk} media={media} />}
         <span className="wz-media__label">
           {kind === 'video' && media.duration != null ? formatDuration(media.duration) : null}
           {kind === 'image' && media.size ? formatFileSize(media.size) : null}
@@ -96,6 +101,7 @@ function Visual({
           decoding="async"
           onError={() => setFailed(true)}
         />
+        {media.sound && <AudioStickerButton pk={pk} media={media} />}
       </div>
     );
   }
@@ -150,13 +156,18 @@ function Visual({
       ) : (
         <img
           className="wz-media__el"
-          src={url}
+          src={backend.media.sized(pk, devicePx(width)) || url}
           alt={media.caption || t('Photo')}
           loading="lazy"
           decoding="async"
           draggable={false}
           onError={() => setFailed(true)}
         />
+      )}
+      {media.cleared && kind === 'image' && (
+        <span className="wz-media__cleared" title={t('Cleared to free space; opens from WhatsApp')}>
+          <Download size={16} />
+        </span>
       )}
     </button>
   );
@@ -373,7 +384,8 @@ export function Album({
       aria-label={t('Album, {0} items', { 0: items.length })}
     >
       {shown.map((m, i) => {
-        const full = backend.media.url(m.pk);
+        // a tile is at most half a bubble wide
+        const full = backend.media.sized(m.pk, devicePx(300)) || backend.media.url(m.pk);
         const thumb = backend.media.url(m.pk, true);
         const video = m.kind === 'video';
         const last = i === shown.length - 1 && more > 0;

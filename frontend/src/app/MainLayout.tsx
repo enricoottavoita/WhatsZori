@@ -10,11 +10,13 @@ import { SettingsView } from '../features/settings/SettingsView';
 import { ChangesView } from '../features/changes/ChangesView';
 import { CallsView, RingingStrip } from '../features/calls/CallsView';
 import { ThemeEditor } from '../features/theme-editor/ThemeEditor';
+import { HiddenDialog, openHiddenChats } from '../features/hidden/Hidden';
 import { StatusView } from '../features/status/StatusView';
 import { SettingsPanel } from '../features/settings/SettingsPanel';
 import { NavRail } from '../features/nav-rail/NavRail';
 import { useSettings } from '../stores/settings';
 import { DevPanel } from '../features/dev/DevPanel';
+import { WelcomeCard } from '../features/onboarding/Welcome';
 import { isDemo } from '../api';
 import { useHotkeys } from '../lib/hotkeys';
 import { buildChatList, navigationOrder } from '../stores/chat-selectors';
@@ -109,6 +111,12 @@ function useGlobalShortcuts() {
   useHotkeys({
     'ctrl+k': () => useUI.getState().focusSearch(),
     'ctrl+n': () => useUI.getState().setNewChatOpen(true),
+    // hidden chats: show them (after the password), or put them away again
+    'ctrl+shift+h': () => {
+      const c = useChats.getState();
+      if (c.showHidden) c.concealHidden();
+      else void openHiddenChats();
+    },
     'ctrl+comma': () => {
       const ui = useUI.getState();
       if (ui.view === 'settings') ui.closeSettings();
@@ -172,7 +180,9 @@ export function MainLayout() {
           </main>
         </div>
         {isDemo && <DevPanel />}
+        <HiddenDialog />
         <UpdateDialog />
+        <WelcomeCard />
         {themeEditor && <ThemeEditor target={themeEditor} />}
       </div>
     );
@@ -208,7 +218,9 @@ export function MainLayout() {
         </main>
       </div>
       {isDemo && <DevPanel />}
+      <HiddenDialog />
       <UpdateDialog />
+      <WelcomeCard />
       {themeEditor && <ThemeEditor target={themeEditor} />}
     </div>
   );

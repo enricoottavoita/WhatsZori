@@ -87,7 +87,7 @@ func (s *Accounts) Feed() ([]domain.FeedChat, error) {
 			if i >= 300 {
 				break
 			}
-			if ch.Archived {
+			if ch.Archived || ch.Hidden {
 				continue
 			}
 			out = append(out, domain.FeedChat{AccountID: id, AccountLabel: label, Chat: ch})

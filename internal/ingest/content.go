@@ -40,24 +40,34 @@ func isMetaOnly(msg *waE2E.Message) bool {
 }
 
 // unwrapMore opens wrappers whatsmeow leaves on: an album's photos and videos come inside
-// AssociatedChildMessage, and a group mention inside GroupMentionedMessage.
-func unwrapMore(msg *waE2E.Message) *waE2E.Message {
-	for range 4 {
+// AssociatedChildMessage. The others (group mentions, spoilers, audio and Lottie stickers, bot
+// forwards) newer whatsmeow opens itself, but rows stored by older builds still have them.
+// spoiler: one of them was a SpoilerMessage.
+func unwrapMore(msg *waE2E.Message) (_ *waE2E.Message, spoiler bool) {
+	for range 6 {
 		var inner *waE2E.Message
 		switch {
 		case msg.GetAssociatedChildMessage().GetMessage() != nil:
 			inner = msg.GetAssociatedChildMessage().GetMessage()
 		case msg.GetGroupMentionedMessage().GetMessage() != nil:
 			inner = msg.GetGroupMentionedMessage().GetMessage()
+		case msg.GetSpoilerMessage().GetMessage() != nil:
+			inner, spoiler = msg.GetSpoilerMessage().GetMessage(), true
+		case msg.GetAudioStickerMessage().GetMessage() != nil:
+			inner = msg.GetAudioStickerMessage().GetMessage()
+		case msg.GetLottieStickerMessage().GetMessage() != nil:
+			inner = msg.GetLottieStickerMessage().GetMessage()
+		case msg.GetBotForwardedMessage().GetMessage() != nil:
+			inner = msg.GetBotForwardedMessage().GetMessage()
 		default:
-			return msg
+			return msg, spoiler
 		}
 		if inner.MessageContextInfo == nil {
 			inner.MessageContextInfo = msg.MessageContextInfo
 		}
 		msg = inner
 	}
-	return msg
+	return msg, spoiler
 }
 
 // isControl covers message types that change other messages or state rather than being one.
@@ -127,6 +137,11 @@ func extract(msg *waE2E.Message) content {
 		c.media = &repo.MediaRow{MediaType: "image", Mime: m.GetMimetype(), Size: int64(m.GetFileLength()),
 			Width: int(m.GetWidth()), Height: int(m.GetHeight()), MediaKey: m.GetMediaKey(), DirectPath: m.GetDirectPath(),
 			FileSHA256: m.GetFileSHA256(), FileEncSHA256: m.GetFileEncSHA256(), Thumbnail: m.GetPngThumbnail()}
+		if a := m.GetAudioMessage(); a.GetDirectPath() != "" {
+			// an audio sticker: the picture plays with a sound of its own
+			c.media.SoundMime, c.media.SoundDirectPath, c.media.SoundMediaKey = a.GetMimetype(), a.GetDirectPath(), a.GetMediaKey()
+			c.media.SoundSHA256, c.media.SoundEncSHA256, c.media.SoundSeconds = a.GetFileSHA256(), a.GetFileEncSHA256(), int(a.GetSeconds())
+		}
 	case msg.LocationMessage != nil:
 		m := msg.GetLocationMessage()
 		c.kind, ctx = repo.KindLocation, m
@@ -193,18 +208,16 @@ func extract(msg *waE2E.Message) content {
 	case msg.InteractiveResponseMessage != nil:
 		m := msg.GetInteractiveResponseMessage()
 		c.kind, c.body, ctx = repo.KindText, m.GetBody().GetText(), m
+	case msg.StickerPackMessage != nil:
+		m := msg.GetStickerPackMessage()
+		c.kind, ctx = repo.KindStickerPack, m
+		c.body = firstNonEmpty(m.GetCaption(), m.GetName())
 	case msg.EventMessage != nil:
 		m := msg.GetEventMessage()
 		c.kind, ctx = repo.KindEvent, m
 		c.body = "📅 " + firstNonEmpty(m.GetName(), "Event")
-	case msg.PollCreationMessage != nil || msg.PollCreationMessageV2 != nil || msg.PollCreationMessageV3 != nil:
-		m := msg.GetPollCreationMessage()
-		if m == nil {
-			m = msg.GetPollCreationMessageV2()
-		}
-		if m == nil {
-			m = msg.GetPollCreationMessageV3()
-		}
+	case repo.PollCreation(msg) != nil:
+		m := repo.PollCreation(msg)
 		c.kind, ctx = repo.KindPoll, m
 		c.body = "📊 " + firstNonEmpty(m.GetName(), "Poll")
 		for _, o := range m.GetOptions() {

@@ -38,6 +38,33 @@ export function toBase64(bytes: Uint8Array): string {
   return btoa(bin);
 }
 
+// A sound the user picked (mp3, ogg, wav, m4a...), as a 44.1 kHz mono WAV of at most maxSeconds:
+// the one format the notification player in Go takes.
+export async function soundToWav(file: Blob, maxSeconds = 30): Promise<Blob> {
+  const rate = 44100;
+  const ctx = new AudioContext();
+  let decoded: AudioBuffer;
+  try {
+    decoded = await ctx.decodeAudioData(await file.arrayBuffer());
+  } finally {
+    void ctx.close();
+  }
+  const frames = Math.max(1, Math.ceil(Math.min(decoded.duration, maxSeconds) * rate));
+  const off = new OfflineAudioContext(1, frames, rate);
+  const src = off.createBufferSource();
+  src.buffer = decoded;
+  src.connect(off.destination);
+  src.start();
+  const rendered = await off.startRendering();
+  const samples = rendered.getChannelData(0);
+  // a short fade at the cut, so a long sound doesn't end in a click
+  if (decoded.duration > maxSeconds) {
+    const fade = Math.min(samples.length, Math.round(rate * 0.05));
+    for (let i = 0; i < fade; i++) samples[samples.length - 1 - i] *= i / fade;
+  }
+  return new Blob([encodeWav(samples, rate) as BlobPart], { type: 'audio/wav' });
+}
+
 // fetches the audio at url and returns it as base64 16 kHz mono WAV
 export async function voiceToWav(url: string): Promise<string> {
   const data = await (await fetch(url)).arrayBuffer();

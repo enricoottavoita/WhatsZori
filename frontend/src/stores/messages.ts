@@ -34,7 +34,16 @@ interface MessagesState {
   applyDelete(jid: JID, pk: MessagePK, deleted: DeletedInfo, purged: boolean): void;
   setReactions(jid: JID, pk: MessagePK, reactions: Reaction[]): void;
   // resolve to false when the backend refused (offline, rate limit); the error is already a toast
-  send(jid: JID, text: string, replyToPk?: MessagePK, mentions?: JID[]): Promise<boolean>;
+  // link: the link (as written) whose card goes with it
+  send(
+    jid: JID,
+    text: string,
+    replyToPk?: MessagePK,
+    mentions?: JID[],
+    link?: string | null,
+    // blurred for everyone until they tap it
+    spoiler?: boolean,
+  ): Promise<boolean>;
   // a business message's reply button or list row
   answer(jid: JID, pk: MessagePK, id: string): Promise<void>;
   // a contact, place, poll or event: run sends it, the result goes into the chat
@@ -135,9 +144,13 @@ export const useMessages = create<MessagesState>((set, get) => {
 
     setReactions: (jid, pk, reactions) => updateMessage(jid, pk, (m) => ({ ...m, reactions })),
 
-    async send(jid, text, replyToPk, mentions) {
+    async send(jid, text, replyToPk, mentions, link, spoiler) {
       try {
-        const m = await backend.messages.sendText(jid, text, replyToPk, mentions);
+        const m = spoiler
+          ? await backend.messages.sendSpoiler(jid, text, replyToPk, mentions)
+          : link
+            ? await backend.messages.sendTextLink(jid, text, replyToPk, mentions, link)
+            : await backend.messages.sendText(jid, text, replyToPk, mentions);
         updateChat(jid, (c) => ({ ...c, items: mergeByPk(c.items, [m]) }));
         return true;
       } catch (err) {

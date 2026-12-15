@@ -13,19 +13,19 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-
-	_ "modernc.org/sqlite"
 )
 
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-const Driver = "sqlite"
+// Driver is the one SQLite in the app: ncruces/go-sqlite3 (see crypt.go), for plain and
+// encrypted files alike.
+const Driver = "sqlite3"
 
-// DSN builds a modernc.org/sqlite URI with the pragmas applied to every pooled connection.
+// DSN builds the URI for a plain database, with the pragmas applied to every pooled connection.
 func DSN(path string) string {
 	q := url.Values{}
-	for _, p := range []string{"journal_mode(WAL)", "foreign_keys(1)", "busy_timeout(5000)", "synchronous(NORMAL)"} {
+	for _, p := range pragmas {
 		q.Add("_pragma", p)
 	}
 	q.Set("_txlock", "immediate")
@@ -99,7 +99,7 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	if cur > len(all) {
-		return fmt.Errorf("whatszori.db is version %d, this build only knows %d; it was opened by a newer WhatsZori", cur, len(all))
+		return fmt.Errorf("whatszori.db is version %d, this build only knows %d: it was opened by a newer WhatsZori. Start that newer version again (your chats are fine)", cur, len(all))
 	}
 	for _, m := range all[cur:] {
 		tx, err := db.BeginTx(ctx, nil)

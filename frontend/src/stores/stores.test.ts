@@ -174,3 +174,35 @@ describe('composer state', () => {
     expect(composerFor(useUI.getState(), 'b').draft).toBe('for b');
   });
 });
+
+describe('hidden chats', () => {
+  beforeEach(() => {
+    useChats.setState({ chats: {}, hiddenAway: {}, showHidden: false });
+    useUI.setState({ activeChat: null });
+  });
+
+  it('keeps hidden chats out of the list until revealed, and closes them when concealed', () => {
+    const s = useChats.getState();
+    s.upsert(chat({ jid: 'a' }));
+    s.upsert(chat({ jid: 'h', hidden: true }));
+    expect(Object.keys(useChats.getState().chats)).toEqual(['a']);
+    expect(Object.keys(useChats.getState().hiddenAway)).toEqual(['h']);
+
+    s.revealHidden();
+    expect(useChats.getState().chats.h).toBeDefined();
+    useUI.getState().openChat('h');
+    // a new message while shown keeps it in
+    s.upsert(chat({ jid: 'h', hidden: true, unread: 1 }));
+    expect(useChats.getState().chats.h.unread).toBe(1);
+
+    s.concealHidden();
+    expect(useChats.getState().chats.h).toBeUndefined();
+    expect(useChats.getState().hiddenAway.h.unread).toBe(1);
+    expect(useUI.getState().activeChat).toBeNull();
+
+    // unhidden elsewhere (another window, turned off): back in the list
+    s.upsert(chat({ jid: 'h' }));
+    expect(useChats.getState().chats.h).toBeDefined();
+    expect(useChats.getState().hiddenAway.h).toBeUndefined();
+  });
+});

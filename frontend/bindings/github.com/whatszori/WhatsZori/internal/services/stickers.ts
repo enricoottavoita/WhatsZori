@@ -23,10 +23,31 @@ export function Add(data: string): $CancellablePromise<domain$0.Sticker> {
 }
 
 /**
+ * AddTo makes a sticker from a picture (base64) and puts it in a pack ("" = My stickers).
+ */
+export function AddTo(data: string, pack: string): $CancellablePromise<domain$0.Sticker> {
+    return $Call.ByID(1914855206, data, pack);
+}
+
+/**
+ * CreatePack makes an empty pack to fill with AddTo.
+ */
+export function CreatePack(name: string): $CancellablePromise<domain$0.StickerPack> {
+    return $Call.ByID(3980714765, name);
+}
+
+/**
  * Mine lists the stickers in the stickers folder, newest first.
  */
 export function Mine(): $CancellablePromise<domain$0.Sticker[] | null> {
     return $Call.ByID(222045123);
+}
+
+/**
+ * Packs lists the sticker packs, oldest first (the order their tabs keep).
+ */
+export function Packs(): $CancellablePromise<domain$0.StickerPack[] | null> {
+    return $Call.ByID(2998166942);
 }
 
 /**
@@ -38,10 +59,31 @@ export function Recent(): $CancellablePromise<domain$0.Sticker[] | null> {
 }
 
 /**
- * Remove deletes one of the user's own stickers.
+ * Remove deletes one of the user's own stickers, or one from a pack.
  */
 export function Remove(id: string): $CancellablePromise<void> {
     return $Call.ByID(485674912, id);
+}
+
+/**
+ * RemovePack deletes a pack and its stickers.
+ */
+export function RemovePack(id: string): $CancellablePromise<void> {
+    return $Call.ByID(98821553, id);
+}
+
+/**
+ * RenamePack changes a pack's name.
+ */
+export function RenamePack(id: string, name: string): $CancellablePromise<void> {
+    return $Call.ByID(712329651, id, name);
+}
+
+/**
+ * SaveSharedPack keeps the sticker pack shared in message pk among ours.
+ */
+export function SaveSharedPack(pk: string): $CancellablePromise<domain$0.StickerPack> {
+    return $Call.ByID(2374331941, pk);
 }
 
 /**

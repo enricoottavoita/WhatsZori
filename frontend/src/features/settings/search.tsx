@@ -20,8 +20,9 @@ export interface SettingHit {
   detail: string;
 }
 
-// pages that do something when opened (the marketplace goes online) are found by their name only
-const SKIP = new Set<SettingsSection>(['marketplace']);
+// pages that do something when opened (the marketplace goes online, Storage measures the disk)
+// are found by their name only
+const SKIP = new Set<SettingsSection>(['marketplace', 'storage']);
 
 let built: SettingHit[] | null = null;
 

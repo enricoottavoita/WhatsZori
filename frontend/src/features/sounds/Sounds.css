@@ -1,0 +1,151 @@
+.wz-sounds {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wz-sounds__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.wz-sounds__row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--wz-radius-md);
+  padding-right: 4px;
+}
+
+.wz-sounds__row:hover {
+  background: var(--wz-bg-hover);
+}
+
+.wz-sounds__row--on {
+  background: var(--wz-accent-soft);
+}
+
+.wz-sounds__pick {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border: 0;
+  background: none;
+  color: var(--wz-text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wz-sounds__check {
+  width: 16px;
+  display: inline-flex;
+  color: var(--wz-accent-text);
+}
+
+.wz-sounds__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wz-sounds__hint {
+  font-size: 12px;
+  color: var(--wz-text-muted);
+}
+
+.wz-sounds__rename {
+  flex: 1;
+  margin: 2px 0;
+}
+
+.wz-sounds__add {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.wz-sounds__add > span {
+  font-size: 12px;
+  color: var(--wz-text-muted);
+}
+
+/* audio stickers: the mute button in the top-left corner */
+.wz-sticker-sound {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--wz-radius-full);
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    transform 0.15s ease;
+}
+
+.wz-sticker-sound:hover {
+  background: rgba(0, 0, 0, 0.6);
+  transform: scale(1.06);
+}
+
+.wz-sticker-sound--on {
+  background: var(--wz-accent);
+  color: var(--wz-accent-fg);
+}
+
+.wz-sticker-sound:focus-visible {
+  outline: 2px solid var(--wz-accent);
+  outline-offset: 2px;
+}
+
+.wz-sticker-sound__note {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: 4px;
+  padding: 4px 8px;
+  border-radius: var(--wz-radius-md);
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1.3;
+  pointer-events: none;
+  animation: wz-sticker-note 3.5s ease forwards;
+}
+
+@keyframes wz-sticker-note {
+  0%,
+  85% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wz-sticker-sound,
+  .wz-sticker-sound__note {
+    transition: none;
+    animation: none;
+  }
+}

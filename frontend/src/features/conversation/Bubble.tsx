@@ -1,5 +1,5 @@
 import { memo, useMemo, type MouseEvent, type ReactNode, useState } from 'react';
-import { Ban, Check, Eye, Forward, MoreHorizontal, Timer, Trash2 } from 'lucide-react';
+import { Ban, Check, Eye, EyeOff, Forward, MoreHorizontal, Timer, Trash2 } from 'lucide-react';
 import { compact } from './ConversationHeader';
 import type { JID, Mention, Message, MessagePK } from '../../api';
 import { formatTime } from '../../lib/format';
@@ -12,10 +12,11 @@ import type { PopoverAnchor } from '../../ui';
 import { Marked } from '../search/MessageHits';
 import { Album, MediaBlock } from './Media';
 import { BusinessFooter, BusinessHeader } from './Business';
-import { ContactCards, EventCard } from './Cards';
+import { ContactCards, EventCard, StickerPackCard } from './Cards';
 import { LocationCard } from './Location';
 import { Poll } from './Poll';
 import { ViewOnce } from './ViewOnce';
+import { LinkCardView } from '../composer/LinkCard';
 import './Poll.css';
 import { useUI } from '../../stores/ui';
 import { StatusTicks } from './StatusTicks';
@@ -298,6 +299,9 @@ export const Bubble = memo(function Bubble({
 
   // reactions that weren't there when the bubble appeared pop in
   const [firstReactions] = useState(() => new Set(m.reactions.map((r) => r.emoji)));
+  // a spoiler stays blurred until it is clicked
+  const [revealed, setRevealed] = useState(false);
+  const veiled = !!m.spoiler && !revealed && !m.deleted;
 
   const openMenu = (e: MouseEvent<HTMLElement>) => {
     // let people right-click links and selected text normally
@@ -374,7 +378,25 @@ export const Bubble = memo(function Bubble({
               </span>
             </p>
           ) : (
-            <div className="wz-bubble__content">
+            <div
+              className={`wz-bubble__content${veiled ? ' wz-bubble__content--spoiler' : m.spoiler && revealed ? ' wz-bubble__content--revealed' : ''}`}
+              onClickCapture={
+                veiled && !selecting
+                  ? (e) => {
+                      if ((e.target as HTMLElement).closest('.wz-quote')) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setRevealed(true);
+                    }
+                  : undefined
+              }
+            >
+              {veiled && (
+                <button type="button" className="wz-spoiler__cover">
+                  <EyeOff size={14} aria-hidden="true" />
+                  {t('Spoiler')}
+                </button>
+              )}
               {!!m.forwarded && (
                 <span className="wz-bubble__forwarded">
                   <Forward size={12} aria-hidden="true" />
@@ -411,9 +433,11 @@ export const Bubble = memo(function Bubble({
               {m.business && !m.deleted && <BusinessHeader m={m} />}
               {m.contacts && m.contacts.length > 0 && !m.deleted && <ContactCards m={m} />}
               {m.event && !m.deleted && <EventCard m={m} />}
-              {(m.contacts?.length || m.event) && !m.deleted && !m.text && (
+              {m.stickerPack && !m.deleted && <StickerPackCard m={m} />}
+              {(m.contacts?.length || m.event || m.stickerPack) && !m.deleted && !m.text && (
                 <span className="wz-bubble__poll-meta" aria-hidden="true" />
               )}
+              {m.link && !m.deleted && <LinkCardView p={m.link} />}
               {m.location && !m.deleted && <LocationCard m={m} />}
               {m.location && !m.deleted && !m.text && (
                 <span className="wz-bubble__poll-meta" aria-hidden="true" />

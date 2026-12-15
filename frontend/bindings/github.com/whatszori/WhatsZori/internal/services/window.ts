@@ -6,6 +6,13 @@
 import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
 
 /**
+ * OpenChat opens the chat in a window of its own; name is its title.
+ */
+export function OpenChat(jid: string, name: string): $CancellablePromise<void> {
+    return $Call.ByID(2625385026, jid, name);
+}
+
+/**
  * SetTheme is called by the frontend whenever the resolved theme changes. The background is the
  * page's actual background, so the native window (resize gaps, next startup) matches it.
  */

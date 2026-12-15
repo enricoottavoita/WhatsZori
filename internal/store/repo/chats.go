@@ -30,6 +30,12 @@ type ChatRow struct {
 	Followers   int
 	Verified    bool
 	ChannelRole string
+	// only admins may send (the group's "announce" setting)
+	AdminsOnly bool
+	// hidden in WhatsZori (hidden chats)
+	Hidden bool
+	// this chat's notification sound in WhatsZori; '' = the default one
+	Sound string
 }
 
 func (c ChatRow) Muted(nowMS int64) bool {
@@ -37,13 +43,13 @@ func (c ChatRow) Muted(nowMS int64) bool {
 }
 
 const chatCols = `jid, name, is_group, pinned, archived, muted_until, unread, last_ts, description, created_at, created_by, member_count, favorite,
-	disappearing, is_community, parent_jid, is_announce, followers, verified, channel_role`
+	disappearing, is_community, parent_jid, is_announce, followers, verified, channel_role, admins_only, hidden, sound`
 
 func scanChat(s interface{ Scan(...any) error }) (ChatRow, error) {
 	var c ChatRow
 	err := s.Scan(&c.JID, &c.Name, &c.IsGroup, &c.Pinned, &c.Archived, &c.MutedUntil, &c.Unread, &c.LastTS,
 		&c.Description, &c.CreatedAt, &c.CreatedBy, &c.MemberCount, &c.Favorite,
-		&c.Disappearing, &c.IsCommunity, &c.ParentJID, &c.IsAnnounce, &c.Followers, &c.Verified, &c.ChannelRole)
+		&c.Disappearing, &c.IsCommunity, &c.ParentJID, &c.IsAnnounce, &c.Followers, &c.Verified, &c.ChannelRole, &c.AdminsOnly, &c.Hidden, &c.Sound)
 	return c, err
 }
 
@@ -134,18 +140,20 @@ type GroupMeta struct {
 	IsCommunity bool
 	ParentJID   string
 	IsAnnounce  bool
+	AdminsOnly  bool
 }
 
 func UpsertGroup(ctx context.Context, q DBTX, g GroupMeta) error {
 	_, err := q.ExecContext(ctx, `
 		INSERT INTO chats (jid, is_group, name, description, created_at, created_by, member_count, last_ts,
-			is_community, parent_jid, is_announce)
-		VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			is_community, parent_jid, is_announce, admins_only)
+		VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (jid) DO UPDATE SET
 			is_group = 1,
 			is_community = excluded.is_community,
 			parent_jid = excluded.parent_jid,
 			is_announce = excluded.is_announce,
+			admins_only = excluded.admins_only,
 			name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE chats.name END,
 			description = excluded.description,
 			created_at = excluded.created_at,
@@ -154,8 +162,57 @@ func UpsertGroup(ctx context.Context, q DBTX, g GroupMeta) error {
 			-- a group nobody wrote in yet still sorts by when it was made
 			last_ts = MAX(chats.last_ts, excluded.last_ts)`,
 		g.JID, g.Name, g.Description, g.CreatedAt, g.CreatedBy, g.MemberCount, g.CreatedAt,
-		b2i(g.IsCommunity), g.ParentJID, b2i(g.IsAnnounce))
+		b2i(g.IsCommunity), g.ParentJID, b2i(g.IsAnnounce), b2i(g.AdminsOnly))
 	return err
+}
+
+func SetAdminsOnly(ctx context.Context, q DBTX, jid string, on bool) error {
+	_, err := q.ExecContext(ctx, `UPDATE chats SET admins_only = ? WHERE jid = ?`, b2i(on), jid)
+	return err
+}
+
+func SetHidden(ctx context.Context, q DBTX, jid string, on bool) error {
+	_, err := q.ExecContext(ctx, `UPDATE chats SET hidden = ? WHERE jid = ?`, b2i(on), jid)
+	return err
+}
+
+// SetSound gives the chat its own notification sound (” = the default).
+func SetSound(ctx context.Context, q DBTX, jid, sound string) error {
+	_, err := q.ExecContext(ctx, `UPDATE chats SET sound = ? WHERE jid = ?`, sound, jid)
+	return err
+}
+
+// HiddenChats lists the hidden chats' JIDs.
+func HiddenChats(ctx context.Context, q DBTX) (map[string]bool, error) {
+	rows, err := q.QueryContext(ctx, `SELECT jid FROM chats WHERE hidden = 1`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var j string
+		if err := rows.Scan(&j); err != nil {
+			return nil, err
+		}
+		out[j] = true
+	}
+	return out, rows.Err()
+}
+
+// IsHidden reports whether the chat is hidden.
+func IsHidden(ctx context.Context, q DBTX, jid string) bool {
+	var n int
+	_ = q.QueryRowContext(ctx, `SELECT hidden FROM chats WHERE jid = ?`, jid).Scan(&n)
+	return n != 0
+}
+
+// IsAdmin reports whether member is an admin of group, as far as we stored it.
+func IsAdmin(ctx context.Context, q DBTX, group, member string) bool {
+	var n int
+	_ = q.QueryRowContext(ctx, `SELECT is_admin OR is_super_admin FROM group_participants WHERE group_jid = ? AND member_jid = ?`,
+		group, member).Scan(&n)
+	return n != 0
 }
 
 func SetGroupDescription(ctx context.Context, q DBTX, jid, desc string) error {
@@ -186,8 +243,8 @@ func MergeChat(ctx context.Context, q DBTX, from, to string) error {
 			name = CASE WHEN name = '' THEN ? ELSE name END,
 			unread = unread + ?, last_ts = MAX(last_ts, ?), read_ts = MAX(read_ts, (SELECT read_ts FROM chats WHERE jid = ?)),
 			pinned = MAX(pinned, ?), archived = MIN(archived, ?), muted_until = MAX(muted_until, ?),
-			favorite = MAX(favorite, ?)
-		  WHERE jid = ?`, []any{src.Name, src.Unread, src.LastTS, from, b2i(src.Pinned), b2i(src.Archived), src.MutedUntil, b2i(src.Favorite), to}},
+			favorite = MAX(favorite, ?), hidden = MAX(hidden, ?)
+		  WHERE jid = ?`, []any{src.Name, src.Unread, src.LastTS, from, b2i(src.Pinned), b2i(src.Archived), src.MutedUntil, b2i(src.Favorite), b2i(src.Hidden), to}},
 		{`UPDATE OR IGNORE chat_list_members SET chat_jid = ? WHERE chat_jid = ?`, []any{to, from}},
 		{`UPDATE group_events SET actor_jid = ? WHERE actor_jid = ?`, []any{to, from}},
 		{`UPDATE group_events SET target_jid = ? WHERE target_jid = ?`, []any{to, from}},
@@ -240,7 +297,7 @@ func IsChannel(jid string) bool { return strings.HasSuffix(jid, "@newsletter") }
 // UnreadChats counts chats with unread messages that aren't muted or archived (now = muted_until check).
 func UnreadChats(ctx context.Context, q DBTX) (int, error) {
 	var n int
-	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM chats WHERE unread > 0 AND archived = 0 AND jid <> 'status@broadcast'
+	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM chats WHERE unread > 0 AND archived = 0 AND hidden = 0 AND jid <> 'status@broadcast'
 		AND (muted_until = 0 OR (muted_until > 0 AND muted_until < CAST(strftime('%s', 'now') AS INTEGER) * 1000))`).Scan(&n)
 	return n, err
 }

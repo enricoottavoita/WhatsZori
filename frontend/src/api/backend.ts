@@ -38,6 +38,11 @@ import type {
   FeedChat,
   VoiceState,
   AddResult,
+  CreatedGroup,
+  StickerPack,
+  LinkPreview,
+  StorageKind,
+  StorageUsage,
   Call,
   GroupSettingKey,
   JoinRequest,
@@ -47,6 +52,9 @@ import type {
   CommunityGroup,
   ScheduledMessage,
   EventDraft,
+  SoundInfo,
+  SoundLibrary,
+  StartupState,
 } from './types';
 import type { SystemPalette } from './events';
 
@@ -91,6 +99,14 @@ export interface ChatService {
   unfollowChannel(jid: JID): Promise<void>;
   removeMember(group: JID, member: JID): Promise<void>;
   groupEvents(jid: JID): Promise<GroupEvent[]>;
+  // a new group with us as owner; photo is a square JPEG as base64 or ''; adminsShare: only
+  // admins may share recent messages with people they add
+  createGroup(
+    name: string,
+    members: JID[],
+    photo: string,
+    adminsShare: boolean,
+  ): Promise<CreatedGroup>;
   // group admins (WhatsApp decides who may)
   addMembers(group: JID, members: JID[]): Promise<AddResult[]>;
   setAdmin(group: JID, member: JID, admin: boolean): Promise<void>;
@@ -146,6 +162,18 @@ export interface MessageService {
   ): Promise<ChangePage>;
   // mentions: JIDs of group members; the text has "@<number>" for each
   sendText(jid: JID, text: string, replyToPk?: MessagePK, mentions?: JID[]): Promise<Message>;
+  // sendText behind a spoiler: the reader taps to see it
+  sendSpoiler(jid: JID, text: string, replyToPk?: MessagePK, mentions?: JID[]): Promise<Message>;
+  // the card for a link (the page is fetched from this computer); rejects when there's none
+  linkPreview(url: string): Promise<LinkPreview>;
+  // sendText with the card for link (as written in the text); without it if it can't be made
+  sendTextLink(
+    jid: JID,
+    text: string,
+    replyToPk: MessagePK | undefined,
+    mentions: JID[] | undefined,
+    link: string,
+  ): Promise<Message>;
   edit(pk: MessagePK, text: string): Promise<void>;
   revoke(pk: MessagePK): Promise<void>;
   // copies to up to 5 chats, oldest first; resolves to how many were sent
@@ -163,6 +191,9 @@ export interface MessageService {
   // multiple: people may pick more than one option
   sendPoll(jid: JID, question: string, options: string[], multiple: boolean): Promise<Message>;
   sendEvent(jid: JID, event: EventDraft): Promise<Message>;
+  // one of our events: new details for everyone, or canceled
+  editEvent(pk: MessagePK, event: EventDraft): Promise<void>;
+  cancelEvent(pk: MessagePK): Promise<void>;
   // text to send at sendAt (ms) from this computer
   schedule(
     jid: JID,
@@ -187,7 +218,14 @@ export interface MessageService {
   // where the preview loads a waiting attachment from
   attachmentUrl(token: string): string;
   // asFile: a photo goes as a document, uncompressed
-  sendAttachment(jid: JID, token: string, caption: string, asFile: boolean): Promise<Message>;
+  // spoiler: blurred for the reader until tapped
+  sendAttachment(
+    jid: JID,
+    token: string,
+    caption: string,
+    asFile: boolean,
+    spoiler?: boolean,
+  ): Promise<Message>;
   // removed from the preview before sending
   dropAttachment(token: string): Promise<void>;
   // a voice note recorded in the page (WebM/Opus); waveform is 0..100 per bar
@@ -247,6 +285,15 @@ export interface StickerService {
   add(picture: Blob): Promise<Sticker>;
   remove(id: string): Promise<void>;
   send(jid: JID, id: string): Promise<Message>;
+  // sticker packs, oldest first
+  packs(): Promise<StickerPack[]>;
+  createPack(name: string): Promise<StickerPack>;
+  renamePack(id: string, name: string): Promise<void>;
+  removePack(id: string): Promise<void>;
+  // a picture made into a sticker, into a pack
+  addTo(picture: Blob, pack: string): Promise<Sticker>;
+  // keeps the pack shared in that message among ours (downloads it)
+  saveSharedPack(pk: MessagePK): Promise<StickerPack>;
 }
 
 export interface StatusService {
@@ -270,8 +317,14 @@ export interface ContactService {
 }
 
 export interface MediaService {
-  // where to load a message's attachment from; empty when there's nothing to load (mock)
-  url(pk: MessagePK, thumb?: boolean): string;
+  // where to load a message's attachment from; empty when there's nothing to load (mock).
+  // load: fetch a file cleared to free space again (otherwise its thumbnail stands in)
+  url(pk: MessagePK, thumb?: boolean, load?: boolean): string;
+  // a photo in about this many pixels' width (a bubble's), not the original: the webview keeps
+  // every decoded picture at full size. Empty like url() when there's nothing to load
+  sized(pk: MessagePK, width: number): string;
+  // an audio sticker's own sound; empty when there's nothing to load (mock)
+  soundUrl(pk: MessagePK): string;
   // profile picture or group photo; empty when there's none to load (mock). full = big version
   avatarUrl(jid: JID, full?: boolean): string;
   // attachments can be saved and copied (desktop app only)
@@ -317,6 +370,8 @@ export interface WindowService {
   setTheme(dark: boolean, background: string): Promise<void>;
   // unread chats, for the tray icon and the taskbar badge
   setUnread(count: number): Promise<void>;
+  // the chat in a window of its own; name is its title
+  openChat(jid: JID, name: string): Promise<void>;
 }
 
 export interface UserThemeService {
@@ -363,6 +418,50 @@ export interface CallService {
   // missed calls not looked at yet
   missed(): Promise<number>;
   clear(): Promise<void>;
+}
+
+// Settings → Storage
+export interface StorageService {
+  // measures the files on disk (takes a moment with many)
+  usage(): Promise<StorageUsage>;
+  // jid '' = every chat; olderThanDays 0 = all; the bytes freed
+  clear(jid: JID, olderThanDays: number, kinds: StorageKind[]): Promise<number>;
+}
+
+// hidden chats: out of the list, badge and notifications until their password (not the app lock's)
+export interface HiddenService {
+  hasPassword(): Promise<boolean>;
+  // sets it (old = '') or changes it
+  setPassword(old: string, password: string): Promise<void>;
+  check(password: string): Promise<void>;
+  setHidden(jid: JID, hidden: boolean): Promise<void>;
+  // shows every hidden chat again and removes the password
+  turnOff(password: string): Promise<void>;
+}
+
+// notification sounds (WhatsZori's and the user's copies) and the sounds given to stickers
+export interface SoundService {
+  list(): Promise<SoundLibrary>;
+  // wav: a 16-bit PCM WAV (see lib/wav.ts), kept as a copy
+  add(name: string, wav: Blob): Promise<SoundInfo>;
+  rename(id: string, name: string): Promise<void>;
+  remove(id: string): Promise<void>;
+  // plays it the way a notification would ('system': the system's)
+  preview(id: string): Promise<void>;
+  // where the page plays it from
+  url(id: string): string;
+  // a sticker (by content hash) gets this sound; '' gives it back its own
+  setStickerSound(key: string, id: string): Promise<void>;
+  // the chat's own notification sound; '' = the default one
+  setChatSound(jid: JID, id: string): Promise<void>;
+}
+
+// starting with the system, and the desktop shortcut
+export interface StartupService {
+  get(): Promise<StartupState>;
+  // tray: starts without the window, in the tray
+  setAutostart(on: boolean, tray: boolean): Promise<void>;
+  createShortcut(): Promise<void>;
 }
 
 export interface VoiceService {
@@ -434,6 +533,10 @@ export interface Backend {
   backup: BackupService;
   voice: VoiceService;
   calls: CallService;
+  hidden: HiddenService;
+  storage: StorageService;
+  sounds: SoundService;
+  startup: StartupService;
   news: NewsService;
   on<E extends BackendEventName>(
     event: E,

@@ -1,10 +1,13 @@
 import { useCallback, useState } from 'react';
 import {
+  AppWindow,
   Archive,
   ArchiveRestore,
   Bell,
   BellOff,
   CheckCheck,
+  Eye,
+  EyeOff,
   Ghost,
   Info,
   MoreVertical,
@@ -23,6 +26,10 @@ import { useChats } from '../../stores/chats';
 import { useSettings } from '../../stores/settings';
 import { useUI } from '../../stores/ui';
 import { useStatusRings } from '../../stores/statusRings';
+import { hideChat } from '../hidden/Hidden';
+import { backend } from '../../api';
+import { windowKind } from '../../lib/window';
+import { toastError } from '../../stores/toasts';
 import {
   Avatar,
   IconButton,
@@ -84,6 +91,17 @@ export function ConversationHeader({ chat }: { chat: Chat }) {
       icon: <Info />,
       onSelect: () => useUI.getState().setChatInfoOpen(true),
     },
+    ...(windowKind === 'main'
+      ? [
+          {
+            id: 'window',
+            label: t('Open in a new window'),
+            icon: <AppWindow />,
+            onSelect: () =>
+              void backend.window.openChat(chat.jid, chat.name).catch((err) => toastError(err)),
+          },
+        ]
+      : []),
     { kind: 'separator', id: 's-info' },
     {
       id: 'pin',
@@ -103,6 +121,12 @@ export function ConversationHeader({ chat }: { chat: Chat }) {
       icon: <CheckCheck />,
       disabled: chat.unread === 0,
       onSelect: () => void chats.markRead(chat.jid),
+    },
+    {
+      id: 'hide',
+      label: chat.hidden ? t('Unhide') : t('Hide chat'),
+      icon: chat.hidden ? <Eye /> : <EyeOff />,
+      onSelect: () => void (chat.hidden ? chats.setHidden(chat.jid, false) : hideChat(chat.jid)),
     },
     { kind: 'separator', id: 's-ghost' },
     {

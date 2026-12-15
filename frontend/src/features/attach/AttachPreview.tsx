@@ -228,25 +228,35 @@ function FileCard({ item }: { item: DraftItem }) {
 function Footer({ chatName }: { chatName: string }) {
   const items = useAttach((s) => s.items);
   const asFiles = useAttach((s) => s.asFiles);
+  const spoiler = useAttach((s) => s.spoiler);
   const progress = useAttach((s) => s.progress);
   const st = useAttach.getState();
   const hasPhotos = items.some((it) => it.kind === 'image' && it.mime !== 'image/gif');
 
   return (
     <div className="wz-attach__footer">
-      {hasPhotos ? (
-        <label className="wz-attach__asfile" title={t('Full quality, with the file name')}>
+      <div className="wz-attach__options">
+        {hasPhotos && (
+          <label className="wz-attach__asfile" title={t('Full quality, with the file name')}>
+            <input
+              type="checkbox"
+              checked={asFiles}
+              disabled={!!progress}
+              onChange={(e) => st.setAsFiles(e.target.checked)}
+            />
+            {items.length > 1 ? t('Send as files') : t('Send as a file')}
+          </label>
+        )}
+        <label className="wz-attach__asfile" title={t('Blurred until the person taps it')}>
           <input
             type="checkbox"
-            checked={asFiles}
+            checked={spoiler}
             disabled={!!progress}
-            onChange={(e) => st.setAsFiles(e.target.checked)}
+            onChange={(e) => st.setSpoiler(e.target.checked)}
           />
-          {items.length > 1 ? t('Send as files') : t('Send as a file')}
+          {t('Spoiler')}
         </label>
-      ) : (
-        <span />
-      )}
+      </div>
       <div className="wz-attach__buttons">
         <Button variant="ghost" onClick={() => st.close()}>
           {progress ? t('Hide') : t('Cancel')}

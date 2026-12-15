@@ -35,11 +35,19 @@ import type {
   SearchHit,
   LocationDraft,
   EventDraft,
+  SoundInfo,
+  SoundLibrary,
+  StartupState,
   Account,
   LockState,
   FeedChat,
   VoiceState,
   AddResult,
+  CreatedGroup,
+  StickerPack,
+  LinkPreview,
+  StorageKind,
+  StorageUsage,
   Call,
   GroupMember,
   GroupSettings,
@@ -57,6 +65,33 @@ import type { UserTheme } from '../types';
 import { Emitter } from './emitter';
 import { phoneDigits } from '../../lib/phone';
 import { Simulator } from './simulator';
+import { encodeWav } from '../../lib/wav';
+
+// a short WAV of these notes (Hz), for the mock's sounds; loud ones too, like some stickers
+function toneUrl(freqs: number[], gain = 0.5, step = 0.12): string {
+  const rate = 22050;
+  const len = Math.round((step * freqs.length + 0.3) * rate);
+  const out = new Float32Array(len);
+  freqs.forEach((f, n) => {
+    const start = Math.round(n * step * rate);
+    for (let i = 0; start + i < len; i++) {
+      const t = i / rate;
+      out[start + i] += gain * Math.exp(-t * 8) * Math.sin(2 * Math.PI * f * t);
+    }
+  });
+  return URL.createObjectURL(new Blob([encodeWav(out, rate) as BlobPart], { type: 'audio/wav' }));
+}
+
+const MOCK_BUILTIN_SOUNDS: [string, string, number[]][] = [
+  ['chime', 'Chime', [1318, 1760]],
+  ['pop', 'Pop', [720]],
+  ['ding', 'Ding', [1046]],
+  ['bubble', 'Bubble', [380, 520]],
+  ['marimba', 'Marimba', [1046, 1318, 1568]],
+  ['soft', 'Soft', [659, 880]],
+  ['pluck', 'Pluck', [659, 988]],
+  ['glass', 'Glass', [880, 1318]],
+];
 
 // Browsers don't expose the OS accent, so "Use system accent" gets a calm blue here.
 export const MOCK_SYSTEM_ACCENT = '#4a6fa5';
@@ -106,6 +141,14 @@ function readStore(): Partial<{
   } catch {
     return {};
   }
+}
+
+// a picture for the preview's link cards: a gradient in a colour from the host's name
+function mockLinkImage(host: string): string {
+  let h = 0;
+  for (const ch of host) h = (h * 31 + ch.charCodeAt(0)) % 360;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="168"><defs><linearGradient id="g" x2="1" y2="1"><stop offset="0" stop-color="hsl(${h} 70% 60%)"/><stop offset="1" stop-color="hsl(${(h + 60) % 360} 70% 45%)"/></linearGradient></defs><rect width="320" height="168" fill="url(#g)"/><text x="24" y="100" font-family="sans-serif" font-size="34" fill="white">${host}</text></svg>`;
+  return 'data:image/svg+xml;base64,' + btoa(svg);
 }
 
 export class MockBackend implements Backend {
@@ -424,6 +467,45 @@ export class MockBackend implements Backend {
       const chat = this.db.chats.get(jid);
       if (chat) this.emit('chat:update', { chat: clone(chat) });
     },
+    createGroup: async (
+      name: string,
+      members: JID[],
+      photo: string,
+      _adminsShare: boolean,
+    ): Promise<CreatedGroup> => {
+      await this.wait();
+      if (!name.trim()) throw new Error('the group needs a name');
+      const jid = `mock-new-${Date.now()}@g.us`;
+      const people = members.map((m) => ({
+        jid: m,
+        name: this.db.chats.get(m)?.name ?? '+' + m.split('@')[0],
+      }));
+      // the third one's privacy settings keep strangers from adding them
+      const failed: AddResult[] = people
+        .filter((_, i) => i === 2)
+        .map((p) => ({ ...p, added: false, reason: 'privacy' }));
+      this.db.members.set(jid, [
+        { jid: this.db.me.jid, name: 'You' },
+        ...people.filter((_, i) => i !== 2),
+      ]);
+      const chat: Chat = {
+        jid,
+        name: name.trim(),
+        isGroup: true,
+        memberCount: people.length + 1 - failed.length,
+        pinned: false,
+        archived: false,
+        muted: false,
+        unread: 0,
+        lastMessage: null,
+        lastActivity: Date.now(),
+      };
+      void photo;
+      this.admins.set(jid, new Map([[this.db.me.jid, true]]));
+      this.db.chats.set(jid, chat);
+      this.emit('chat:update', { chat: clone(chat) });
+      return { chat: clone(chat), failed };
+    },
     addMembers: async (group: JID, members: JID[]): Promise<AddResult[]> => {
       await this.wait();
       const list = this.db.members.get(group) ?? [];
@@ -643,6 +725,12 @@ export class MockBackend implements Backend {
   // mock media are placeholders, except photos sent in this session
   media = {
     url: (pk: MessagePK): string => this.sentUrls.get(pk) ?? '',
+    sized: (pk: MessagePK): string => this.sentUrls.get(pk) ?? '',
+    // the demo's audio sticker is deliberately loud
+    soundUrl: (pk: MessagePK): string =>
+      this.byPk.get(pk)?.media?.sound
+        ? (this.stickerTone ??= toneUrl([220, 330, 440, 330], 1, 0.2))
+        : '',
     avatarUrl: (): string => '',
     saveAs: async (): Promise<string | null> => {
       throw new Error('Saving files works in the desktop app');
@@ -760,6 +848,30 @@ export class MockBackend implements Backend {
     getEditHistory: async (pk: MessagePK): Promise<EditVersion[]> => {
       await this.wait();
       return clone(this.db.history.get(pk) ?? []);
+    },
+    linkPreview: async (url: string): Promise<LinkPreview> => {
+      await this.wait();
+      const href = url.startsWith('www.') ? `https://${url}` : url;
+      const host = new URL(href).hostname.replace(/^www\./, '');
+      return {
+        url: href,
+        title: host.split('.')[0].replace(/^./, (c) => c.toUpperCase()) + ' — ' + host,
+        description: 'A page about ' + host + ', with a title, a description and a picture.',
+        image: mockLinkImage(host),
+      };
+    },
+    sendTextLink: async (
+      jid: JID,
+      text: string,
+      replyToPk: MessagePK | undefined,
+      mentions: JID[] | undefined,
+      link: string,
+    ): Promise<Message> => {
+      const m = await this.messages.sendText(jid, text, replyToPk, mentions);
+      m.link = await this.messages.linkPreview(link).catch(() => undefined);
+      const stored = this.byPk.get(m.pk);
+      if (stored) stored.link = m.link;
+      return clone(m);
     },
     sendText: async (
       jid: JID,
@@ -923,6 +1035,41 @@ export class MockBackend implements Backend {
       if (!s) throw new Error('that scheduled message is gone');
       await this.sendScheduled(s);
     },
+    sendSpoiler: async (
+      jid: JID,
+      text: string,
+      replyToPk?: MessagePK,
+      mentions?: JID[],
+    ): Promise<Message> => {
+      const m = await this.messages.sendText(jid, text, replyToPk, mentions);
+      const stored = this.byPk.get(m.pk);
+      if (stored) stored.spoiler = true;
+      return { ...clone(m), spoiler: true };
+    },
+    editEvent: async (pk: MessagePK, e: EventDraft): Promise<void> => {
+      await this.wait();
+      const m = this.byPk.get(pk);
+      if (!m?.event || !m.fromMe) throw new Error('only events you created can be changed');
+      m.event = {
+        ...m.event,
+        name: e.name,
+        description: e.description || undefined,
+        start: e.start,
+        end: e.end || undefined,
+        place: e.place || undefined,
+        joinLink: e.joinLink || undefined,
+      };
+      m.text = '📅 ' + e.name;
+      m.editedAt = Date.now();
+      this.emit('msg:batch', { messages: [clone(m)] });
+    },
+    cancelEvent: async (pk: MessagePK): Promise<void> => {
+      await this.wait();
+      const m = this.byPk.get(pk);
+      if (!m?.event || !m.fromMe) throw new Error('only events you created can be changed');
+      m.event = { ...m.event, canceled: true };
+      this.emit('msg:batch', { messages: [clone(m)] });
+    },
     sendEvent: async (jid: JID, e: EventDraft): Promise<Message> =>
       this.own(jid, {
         kind: 'event',
@@ -1055,6 +1202,7 @@ export class MockBackend implements Backend {
       token: string,
       caption: string,
       asFile: boolean,
+      spoiler = false,
     ): Promise<Message> => {
       await this.wait();
       const up = this.uploads.get(token);
@@ -1083,6 +1231,7 @@ export class MockBackend implements Backend {
         media: photo
           ? { width, height, size: up.item.size, mime: up.item.mime }
           : { fileName: up.item.name, size: up.item.size, mime: up.item.mime },
+        ...(spoiler ? { spoiler: true } : {}),
       };
       this.uploads.delete(token);
       if (photo) this.sentUrls.set(m.pk, up.url);
@@ -1200,6 +1349,7 @@ export class MockBackend implements Backend {
 
   // stickers made in the preview live as object URLs until reload
   private stickers_: Sticker[] = [];
+  private packs_: StickerPack[] = [];
   stickers = {
     mine: async (): Promise<Sticker[]> => clone(this.stickers_),
     recent: async (): Promise<Sticker[]> => [],
@@ -1210,6 +1360,58 @@ export class MockBackend implements Backend {
     },
     remove: async (id: string): Promise<void> => {
       this.stickers_ = this.stickers_.filter((s) => s.id !== id);
+      for (const p of this.packs_) p.stickers = p.stickers.filter((s) => s.id !== id);
+    },
+    packs: async (): Promise<StickerPack[]> => clone(this.packs_),
+    createPack: async (name: string): Promise<StickerPack> => {
+      if (!name.trim()) throw new Error('the name can be 1 to 64 characters');
+      const p: StickerPack = { id: `my-${Date.now()}`, name: name.trim(), stickers: [] };
+      this.packs_.push(p);
+      return clone(p);
+    },
+    renamePack: async (id: string, name: string): Promise<void> => {
+      const p = this.packs_.find((x) => x.id === id);
+      if (p) p.name = name.trim();
+    },
+    removePack: async (id: string): Promise<void> => {
+      this.packs_ = this.packs_.filter((p) => p.id !== id);
+    },
+    addTo: async (picture: Blob, pack: string): Promise<Sticker> => {
+      const p = this.packs_.find((x) => x.id === pack);
+      if (!p) return this.stickers.add(picture);
+      const s = {
+        id: `packs/${pack}/${p.stickers.length + 1}.webp`,
+        url: URL.createObjectURL(picture),
+      };
+      p.stickers.push(s);
+      return clone(s);
+    },
+    saveSharedPack: async (pk: MessagePK): Promise<StickerPack> => {
+      await this.wait();
+      const info = this.byPk.get(pk)?.stickerPack;
+      if (!info) throw new Error('that message isn’t a sticker pack');
+      const have = this.packs_.find((p) => p.id === info.folder);
+      if (have) return clone(have);
+      const faces = ['😺', '😸', '😹', '😻', '😼', '😽', '🙀', '😿', '😾', '🐱', '🐈', '🐾'];
+      const p: StickerPack = {
+        id: info.folder,
+        name: info.name,
+        publisher: info.publisher,
+        stickers: faces.slice(0, info.count).map((f, i) => ({
+          id: `packs/${info.folder}/${i}.webp`,
+          url:
+            'data:image/svg+xml;base64,' +
+            btoa(
+              unescape(
+                encodeURIComponent(
+                  `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><text x="64" y="92" font-size="88" text-anchor="middle">${f}</text></svg>`,
+                ),
+              ),
+            ),
+        })),
+      };
+      this.packs_.push(p);
+      return clone(p);
     },
     send: async (jid: JID): Promise<Message> => {
       await this.wait();
@@ -1408,6 +1610,174 @@ export class MockBackend implements Backend {
     },
   };
 
+  private cleared = 0;
+
+  storage = {
+    usage: async (): Promise<StorageUsage> => {
+      await this.wait();
+      const left = Math.max(0, 1 - this.cleared);
+      const mb = (n: number) => Math.round(n * 1024 * 1024 * left);
+      const chats = [...this.db.chats.values()]
+        .filter((c) => !c.isCommunity && !c.channel && !c.hidden)
+        .slice(0, 8)
+        .map((c, i) => {
+          const kinds = {
+            photos: mb(40 / (i + 1)),
+            videos: mb(i % 2 ? 0 : 120 / (i + 1)),
+            audio: mb(6 / (i + 1)),
+            documents: mb(i === 2 ? 30 : 1),
+          };
+          const bytes = Object.values(kinds).reduce((a, b) => a + b, 0);
+          return {
+            jid: c.jid,
+            name: c.name,
+            isGroup: c.isGroup,
+            bytes,
+            files: Math.round(bytes / 400_000),
+            kinds,
+          };
+        })
+        .filter((c) => c.bytes > 0)
+        .sort((a, b) => b.bytes - a.bytes);
+      const kinds = { photos: 0, videos: 0, audio: 0, documents: 0, stickers: mb(3) };
+      for (const c of chats)
+        for (const [k, v] of Object.entries(c.kinds)) kinds[k as keyof typeof kinds] += v;
+      return {
+        media: Object.values(kinds).reduce((a, b) => a + b, 0),
+        kinds,
+        database: 48 * 1024 * 1024,
+        avatars: 7 * 1024 * 1024,
+        sounds: this.userSounds.reduce((a, s) => a + s.size, 0),
+        chats,
+      };
+    },
+    clear: async (_jid: JID, _days: number, kinds: StorageKind[]): Promise<number> => {
+      await this.wait();
+      if (kinds.includes('sounds')) this.userSounds = [];
+      const before = (await this.storage.usage()).media;
+      this.cleared = Math.min(1, this.cleared + kinds.length / 10);
+      return Math.max(0, before - (await this.storage.usage()).media);
+    },
+  };
+
+  private stickerTone?: string;
+  private userSounds: SoundInfo[] = [];
+  private soundUrls = new Map<string, string>();
+  private stickerSounds: Record<string, string> = {};
+
+  sounds = {
+    list: async (): Promise<SoundLibrary> => ({
+      sounds: [
+        ...MOCK_BUILTIN_SOUNDS.map(([id, name, f]) => ({
+          id,
+          name,
+          builtin: true,
+          size: 0,
+          duration: Math.round((f.length * 0.12 + 0.3) * 1000),
+        })),
+        ...clone(this.userSounds),
+      ],
+      stickers: { ...this.stickerSounds },
+    }),
+    add: async (name: string, wav: Blob): Promise<SoundInfo> => {
+      await this.wait();
+      const id = 'u' + Date.now().toString(36);
+      this.soundUrls.set(id, URL.createObjectURL(wav));
+      const info: SoundInfo = {
+        id,
+        name: name.trim() || 'Sound',
+        builtin: false,
+        size: wav.size,
+        duration: Math.round(((wav.size - 44) / 2 / 44100) * 1000),
+        added: Date.now(),
+      };
+      this.userSounds.push(info);
+      return { ...info };
+    },
+    rename: async (id: string, name: string): Promise<void> => {
+      const s = this.userSounds.find((x) => x.id === id);
+      if (s) s.name = name.trim() || s.name;
+    },
+    remove: async (id: string): Promise<void> => {
+      this.userSounds = this.userSounds.filter((x) => x.id !== id);
+      for (const [k, v] of Object.entries(this.stickerSounds))
+        if (v === id) delete this.stickerSounds[k];
+    },
+    preview: async (id: string): Promise<void> => {
+      const url = this.sounds.url(id === 'system' ? 'ding' : id);
+      if (url) void new Audio(url).play().catch(() => {});
+    },
+    url: (id: string): string => {
+      const b = MOCK_BUILTIN_SOUNDS.find(([x]) => x === id);
+      if (b && !this.soundUrls.has(id)) this.soundUrls.set(id, toneUrl(b[2]));
+      return this.soundUrls.get(id) ?? '';
+    },
+    setStickerSound: async (key: string, id: string): Promise<void> => {
+      if (id) this.stickerSounds[key] = id;
+      else delete this.stickerSounds[key];
+    },
+    setChatSound: async (jid: JID, id: string): Promise<void> => {
+      const chat = this.db.chats.get(jid);
+      if (!chat) return;
+      chat.sound = id || undefined;
+      this.emit('chat:update', { chat: clone(chat) });
+    },
+  };
+
+  private startupState: StartupState = {
+    supported: true,
+    enabled: false,
+    tray: false,
+    shortcutSupported: true,
+    shortcutExists: false,
+  };
+
+  startup = {
+    get: async (): Promise<StartupState> => ({ ...this.startupState }),
+    setAutostart: async (on: boolean, tray: boolean): Promise<void> => {
+      await this.wait();
+      this.startupState = { ...this.startupState, enabled: on, tray: on && tray };
+    },
+    createShortcut: async (): Promise<void> => {
+      await this.wait();
+      this.startupState = { ...this.startupState, shortcutExists: true };
+    },
+  };
+
+  private hiddenPassword = '';
+
+  hidden = {
+    hasPassword: async (): Promise<boolean> => !!this.hiddenPassword,
+    setPassword: async (old: string, password: string): Promise<void> => {
+      await this.wait();
+      if (this.hiddenPassword && old !== this.hiddenPassword) throw new Error('wrong password');
+      if (password.length < 4) throw new Error('the password needs at least 4 characters');
+      this.hiddenPassword = password;
+    },
+    check: async (password: string): Promise<void> => {
+      await this.wait();
+      if (!this.hiddenPassword) throw new Error('no password is set');
+      if (password !== this.hiddenPassword) throw new Error('wrong password');
+    },
+    setHidden: async (jid: JID, hidden: boolean): Promise<void> => {
+      await this.wait();
+      if (hidden && !this.hiddenPassword) throw new Error('set a password for hidden chats first');
+      const chat = this.db.chats.get(jid);
+      if (!chat) return;
+      chat.hidden = hidden || undefined;
+      this.emit('chat:update', { chat: clone(chat) });
+    },
+    turnOff: async (password: string): Promise<void> => {
+      await this.hidden.check(password);
+      for (const chat of this.db.chats.values()) {
+        if (!chat.hidden) continue;
+        chat.hidden = undefined;
+        this.emit('chat:update', { chat: clone(chat) });
+      }
+      this.hiddenPassword = '';
+    },
+  };
+
   calls = {
     list: async (): Promise<Call[]> => {
       await this.wait();
@@ -1460,6 +1830,7 @@ export class MockBackend implements Backend {
       locked: false,
       joinApproval: false,
       adminsAdd: false,
+      adminsShareHistory: false,
       isAdmin: !!me?.isAdmin,
       isOwner: !!me?.isAdmin,
       requests: 0,
@@ -1627,6 +1998,10 @@ export class MockBackend implements Backend {
   window = {
     setTheme: async (): Promise<void> => undefined,
     setUnread: async (): Promise<void> => undefined,
+    // the preview opens a browser window on the same page (its own mock, same data)
+    openChat: async (jid: JID): Promise<void> => {
+      window.open(`?window=chat&jid=${encodeURIComponent(jid)}`, '_blank', 'width=480,height=720');
+    },
   };
 
   // the browser preview keeps theme files in memory (gone on reload)

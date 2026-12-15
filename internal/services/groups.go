@@ -115,6 +115,11 @@ func (s *Chats) fetchGroupSettings(ctx context.Context, jid string) *domain.Grou
 			out.IsAdmin, out.IsOwner = p.IsAdmin || p.IsSuperAdmin, p.IsSuperAdmin
 		}
 	}
+	if out.IsAdmin {
+		if on, known := cli.GroupAdminsShareHistory(ctx, g); known {
+			out.AdminsShareHistory = &on
+		}
+	}
 	if out.IsAdmin && out.JoinApproval {
 		if reqs, err := cli.GroupJoinRequests(ctx, g); err == nil {
 			out.Requests = len(reqs)
@@ -136,6 +141,93 @@ func (s *Chats) people(ctx context.Context, jids []string) ([]types.JID, error) 
 		return nil, errors.New("nobody chosen")
 	}
 	return out, nil
+}
+
+// GroupNameMax is how long WhatsApp lets a new group's name be (longer ones are refused).
+const GroupNameMax = 100
+
+// CreateGroup makes a group with these members, us as owner, and an optional photo (square JPEG
+// as base64). People whose privacy settings don't let us add them come back with the reason, as
+// in AddMembers; the group is made anyway and an invite link reaches them. adminsShare: only
+// admins may share recent messages with people they add (else every member may).
+func (s *Chats) CreateGroup(name string, members []string, photo string, adminsShare bool) (domain.CreatedGroup, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return domain.CreatedGroup{}, errors.New("the group needs a name")
+	}
+	if len([]rune(name)) > GroupNameMax {
+		return domain.CreatedGroup{}, fmt.Errorf("the name can be up to %d characters", GroupNameMax)
+	}
+	var jpeg []byte
+	if photo != "" {
+		var err error
+		if jpeg, err = decodeJPEG(photo); err != nil {
+			return domain.CreatedGroup{}, err
+		}
+	}
+	ctx, cancel := call()
+	defer cancel()
+	cli, err := s.c().Mgr.Ready()
+	if err != nil {
+		return domain.CreatedGroup{}, err
+	}
+	who, err := s.people(ctx, members)
+	if err != nil {
+		return domain.CreatedGroup{}, err
+	}
+	info, err := cli.CreateGroup(ctx, name, who, adminsShare)
+	if err != nil {
+		return domain.CreatedGroup{}, fmt.Errorf("couldn't create the group: %w", err)
+	}
+	jid := info.JID.String()
+	if err := s.c().In.StoreGroup(ctx, info); err != nil {
+		slog.Warn("store new group", "error", err)
+	}
+	if jpeg != nil {
+		if err := cli.SetGroupPhoto(ctx, info.JID, jpeg); err != nil {
+			slog.Warn("new group photo", "error", redact.Digits(err.Error()))
+		} else if s.c().Avatars != nil {
+			s.c().Avatars.Invalidate(ctx, jid)
+		}
+	}
+	// who couldn't be added: asked for but not among the participants
+	in := map[string]bool{}
+	for _, p := range info.Participants {
+		in[s.c().JIDs.Key(ctx, p.JID)] = p.Error == 0
+	}
+	out := domain.CreatedGroup{}
+	keys := make([]string, len(who))
+	for i, j := range who {
+		keys[i] = s.c().JIDs.Key(ctx, j)
+	}
+	contacts, _ := repo.ContactsFor(ctx, s.c().DB, keys)
+	v := s.c().View(ctx)
+	for _, k := range keys {
+		if !in[k] {
+			out.Failed = append(out.Failed, domain.AddResult{JID: k, Name: v.Name(contacts[k], k), Reason: "privacy"})
+		}
+	}
+	row, err := repo.GetChat(ctx, s.c().DB, jid)
+	if err != nil {
+		return out, err
+	}
+	out.Chat, err = v.Chat(ctx, s.c().DB, row)
+	if err != nil {
+		return out, err
+	}
+	s.emitChat(ctx, jid)
+	return out, nil
+}
+
+func decodeJPEG(b64 string) ([]byte, error) {
+	data, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil || len(data) < 4 || data[0] != 0xFF || data[1] != 0xD8 {
+		return nil, errors.New("not a JPEG")
+	}
+	if len(data) > 1<<20 {
+		return nil, errors.New("the picture is too big")
+	}
+	return data, nil
 }
 
 // AddMembers adds people to a group. Each comes back added or with the reason: "privacy" (their
@@ -254,12 +346,8 @@ func (s *Chats) SetGroupPhoto(group, jpegBase64 string) error {
 	var data []byte
 	if jpegBase64 != "" {
 		var err error
-		data, err = base64.StdEncoding.DecodeString(jpegBase64)
-		if err != nil || len(data) < 4 || data[0] != 0xFF || data[1] != 0xD8 {
-			return errors.New("not a JPEG")
-		}
-		if len(data) > 1<<20 {
-			return errors.New("the picture is too big")
+		if data, err = decodeJPEG(jpegBase64); err != nil {
+			return err
 		}
 	}
 	ctx, cancel, cli, g, err := s.groupCall(group)
@@ -293,7 +381,8 @@ func (s *Chats) InviteLink(group string, reset bool) (string, error) {
 
 // SetGroupSetting switches one of the admins' settings: "announce" (only admins send),
 // "locked" (only admins edit the info), "approval" (admins approve new members) or "adminsAdd"
-// (only admins add members).
+// (only admins add members) or "adminsShareHistory" (only admins share recent messages with
+// people they add).
 func (s *Chats) SetGroupSetting(group, key string, on bool) error {
 	ctx, cancel, cli, g, err := s.groupCall(group)
 	if err != nil {
@@ -309,6 +398,8 @@ func (s *Chats) SetGroupSetting(group, key string, on bool) error {
 		err = cli.SetGroupJoinApproval(ctx, g, on)
 	case "adminsAdd":
 		err = cli.SetGroupAdminsAdd(ctx, g, on)
+	case "adminsShareHistory":
+		err = cli.SetGroupAdminsShareHistory(ctx, g, on)
 	default:
 		return fmt.Errorf("unknown setting %q", key)
 	}

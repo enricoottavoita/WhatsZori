@@ -268,6 +268,21 @@ export interface Chat {
      * a channel (WhatsApp's one-way broadcasts)
      */
     "channel"?: ChannelInfo | null;
+
+    /**
+     * a group where only admins may send, and we aren't one
+     */
+    "adminsOnly"?: boolean;
+
+    /**
+     * hidden chats: listed only after their password
+     */
+    "hidden"?: boolean;
+
+    /**
+     * its own notification sound (a sound id); empty: the default one
+     */
+    "sound"?: string;
 }
 
 export interface ChatInfo {
@@ -316,6 +331,15 @@ export interface ChatList {
  */
 export interface ChatRemovedEvent {
     "jid": string;
+}
+
+export interface ChatStorage {
+    "jid": string;
+    "name": string;
+    "isGroup": boolean;
+    "bytes": number;
+    "files": number;
+    "kinds": { [_ in string]?: number } | null;
 }
 
 export interface ChatUpdateEvent {
@@ -382,6 +406,14 @@ export interface ContactPhone {
      */
     "waid"?: string;
     "jid"?: string;
+}
+
+/**
+ * CreatedGroup is a new group and the people WhatsApp didn't let us add to it.
+ */
+export interface CreatedGroup {
+    "chat": Chat;
+    "failed"?: AddResult[] | null;
 }
 
 export interface DeletedInfo {
@@ -549,6 +581,11 @@ export interface GroupSettings {
     "adminsAdd": boolean;
 
     /**
+     * only admins share recent messages with people they add; nil when WhatsApp didn't say
+     */
+    "adminsShareHistory"?: boolean | null;
+
+    /**
      * we're an admin / the owner
      */
     "isAdmin": boolean;
@@ -589,6 +626,20 @@ export interface JoinRequest {
     "name": string;
     "phone": string;
     "at": number;
+}
+
+/**
+ * LinkPreview is the card under a link: the page's title, description and a small picture.
+ */
+export interface LinkPreview {
+    "url": string;
+    "title": string;
+    "description"?: string;
+
+    /**
+     * a data: URL, or empty
+     */
+    "image"?: string;
 }
 
 /**
@@ -693,9 +744,24 @@ export interface MediaInfo {
     "unavailable"?: boolean;
 
     /**
+     * the file was removed to free space; it comes back from WhatsApp when opened, while it's there
+     */
+    "cleared"?: boolean;
+
+    /**
      * a voice note turned into text on this computer
      */
     "transcript"?: string;
+
+    /**
+     * an audio sticker: it has a sound of its own, at /wz-media/<pk>?part=sound
+     */
+    "sound"?: boolean;
+
+    /**
+     * a sticker's content hash (hex): the same sticker anywhere, to give it a sound of the user's choice
+     */
+    "stickerKey"?: string;
 }
 
 export interface MediaRef {
@@ -737,6 +803,11 @@ export interface Message {
     "kind": MessageKind;
     "text": string;
     "media"?: MediaInfo | null;
+
+    /**
+     * the card under a link in the text
+     */
+    "link"?: LinkPreview | null;
     "replyTo"?: ReplyRef | null;
     "status"?: MessageStatus;
     "editedAt"?: number;
@@ -754,6 +825,11 @@ export interface Message {
      * a "view once" photo, video or voice note; WhatsZori keeps it anyway
      */
     "viewOnce"?: boolean;
+
+    /**
+     * sent behind a spoiler: blurred until tapped
+     */
+    "spoiler"?: boolean;
 
     /**
      * sent as a disappearing message (kept here anyway)
@@ -785,6 +861,11 @@ export interface Message {
      * an event
      */
     "event"?: EventInfo | null;
+
+    /**
+     * a shared sticker pack
+     */
+    "stickerPack"?: StickerPackInfo | null;
 
     /**
      * buttons, lists and the like from business accounts
@@ -1154,6 +1235,46 @@ export interface SettingsChangedEvent {
 }
 
 /**
+ * SoundInfo is a notification sound: one of WhatsZori's, or a copy of the user's.
+ */
+export interface SoundInfo {
+    "id": string;
+    "name": string;
+    "builtin": boolean;
+    "size": number;
+
+    /**
+     * ms
+     */
+    "duration": number;
+    "added"?: number;
+}
+
+export interface SoundLibrary {
+    "sounds": SoundInfo[] | null;
+
+    /**
+     * sticker content hash -> the sound the user gave it
+     */
+    "stickers": { [_ in string]?: string } | null;
+}
+
+/**
+ * StartupState is starting with the system and the desktop shortcut, as they are now.
+ */
+export interface StartupState {
+    "supported": boolean;
+    "enabled": boolean;
+
+    /**
+     * starts in the tray, without the window
+     */
+    "tray": boolean;
+    "shortcutSupported": boolean;
+    "shortcutExists": boolean;
+}
+
+/**
  * one person's status updates
  */
 export interface StatusGroup {
@@ -1192,6 +1313,68 @@ export interface StatusUpdateEvent {
 export interface Sticker {
     "id": string;
     "url": string;
+}
+
+/**
+ * StickerPack is a set of stickers kept on this computer: one saved from a chat, or one the user
+ * filled.
+ */
+export interface StickerPack {
+    "id": string;
+    "name": string;
+    "publisher"?: string;
+    "stickers": Sticker[] | null;
+}
+
+/**
+ * StickerPackInfo is a sticker pack shared in a chat, before it's saved.
+ */
+export interface StickerPackInfo {
+    "id": string;
+    "name": string;
+    "publisher"?: string;
+    "description"?: string;
+    "count": number;
+
+    /**
+     * the folder it's kept in once saved (StickerPack.ID), to tell whether it is
+     */
+    "folder": string;
+}
+
+/**
+ * StorageUsage is Settings → Storage: what WhatsZori keeps on this computer, in bytes.
+ */
+export interface StorageUsage {
+    /**
+     * downloaded attachments (each file once, however many messages share it)
+     */
+    "media": number;
+
+    /**
+     * by kind: photos, videos, audio, documents, stickers
+     */
+    "kinds": { [_ in string]?: number } | null;
+
+    /**
+     * the chats' databases
+     */
+    "database": number;
+
+    /**
+     * profile photos
+     */
+    "avatars": number;
+
+    /**
+     * notification and sticker sounds the user added (not cleared unless asked for)
+     */
+    "sounds": number;
+
+    /**
+     * the chats with the most, biggest first
+     */
+    "chats": ChatStorage[] | null;
 }
 
 export interface SyncProgressEvent {

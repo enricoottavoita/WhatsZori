@@ -17,4 +17,3 @@ func primeToastWindow(*application.WebviewWindow)      {}
 func hideToastWindow(w *application.WebviewWindow)     { w.Hide() }
 func activateToastWindow(w *application.WebviewWindow) { w.Focus() }
 func deactivateToastWindow(*application.WebviewWindow) {}
-func playNotificationSound()                           {}

@@ -2,7 +2,7 @@
 
 package app
 
-// Windows and macOS badge through Wails' dock service; nothing extra here.
+// Windows draws its own badge (badge_windows.go); nothing extra here.
 type launcherEntry struct{}
 
 func newLauncherEntry(string) *launcherEntry { return &launcherEntry{} }

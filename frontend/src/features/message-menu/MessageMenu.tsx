@@ -13,6 +13,7 @@ import {
   Reply,
   Trash2,
   Eraser,
+  Music,
 } from 'lucide-react';
 import { backend, type Chat, type Message } from '../../api';
 import { PluginSlot } from '../../plugin-core/slots';
@@ -24,6 +25,7 @@ import { EmojiPicker } from '../emoji/EmojiPicker';
 import '../emoji/EmojiPicker.css';
 import { toPluginMessage } from '../conversation/plugin-adapters';
 import { MessageInfoDialog } from './MessageInfoDialog';
+import { StickerSoundDialog } from '../sounds/StickerSoundDialog';
 import './MessageMenu.css';
 
 import { t } from '../../i18n';
@@ -43,6 +45,7 @@ function bubbleRect(pk: string): DOMRect | null {
 export function MessageMenu({ chat, target, onClose, onShowHistory }: Props) {
   const [confirmDelete, setConfirmDelete] = useState<Message | null>(null);
   const [info, setInfo] = useState<Message | null>(null);
+  const [stickerSound, setStickerSound] = useState<Message | null>(null);
   // "+": any emoji as the reaction
   const [more, setMore] = useState<{ m: Message; anchor: PopoverAnchor } | null>(null);
   const m = target?.m;
@@ -109,6 +112,13 @@ export function MessageMenu({ chat, target, onClose, onShowHistory }: Props) {
         },
       );
     }
+    if (m.kind === 'sticker' && m.media?.sound && m.media.stickerKey)
+      items.push({
+        id: 'sticker-sound',
+        label: t('Change sound…'),
+        icon: <Music />,
+        onSelect: () => setStickerSound(m),
+      });
     if (canForward(m))
       items.push({
         id: 'forward',
@@ -260,6 +270,7 @@ export function MessageMenu({ chat, target, onClose, onShowHistory }: Props) {
       </Dialog>
 
       <MessageInfoDialog message={info} onClose={() => setInfo(null)} />
+      <StickerSoundDialog m={stickerSound} onClose={() => setStickerSound(null)} />
       <Popover
         open={!!more}
         anchor={more?.anchor ?? null}

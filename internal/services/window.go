@@ -3,6 +3,8 @@ package services
 import (
 	"fmt"
 
+	"go.mau.fi/whatsmeow/types"
+
 	"github.com/whatszori/WhatsZori/internal/systheme"
 )
 
@@ -11,6 +13,8 @@ type ThemeTarget interface {
 	ApplyTheme(dark bool, background string)
 	// unread chats, for the tray icon and the taskbar badge
 	SetUnread(n int)
+	// a chat in a window of its own (brought to the front if it's open already)
+	OpenChatWindow(jid, name string)
 }
 
 type Window struct {
@@ -28,6 +32,16 @@ func (w *Window) SetTheme(dark bool, background string) error {
 		}
 	}
 	w.target.ApplyTheme(dark, background)
+	return nil
+}
+
+// OpenChat opens the chat in a window of its own; name is its title.
+func (w *Window) OpenChat(jid, name string) error {
+	j, err := types.ParseJID(jid)
+	if err != nil || j.User == "" {
+		return fmt.Errorf("bad chat %q", jid)
+	}
+	w.target.OpenChatWindow(jid, name)
 	return nil
 }
 

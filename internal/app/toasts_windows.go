@@ -1,8 +1,6 @@
 package app
 
 import (
-	"unsafe"
-
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"golang.org/x/sys/windows"
 )
@@ -11,13 +9,11 @@ const customToastsSupported = true
 
 var (
 	user32           = windows.NewLazySystemDLL("user32.dll")
-	winmm            = windows.NewLazySystemDLL("winmm.dll")
 	getWindowLongPtr = user32.NewProc("GetWindowLongPtrW")
 	setWindowLongPtr = user32.NewProc("SetWindowLongPtrW")
 	showWindow       = user32.NewProc("ShowWindow")
 	setWindowPos     = user32.NewProc("SetWindowPos")
 	setForeground    = user32.NewProc("SetForegroundWindow")
-	playSound        = winmm.NewProc("PlaySoundW")
 )
 
 const (
@@ -31,9 +27,6 @@ const (
 	swpNoActivate    = 0x0010
 	swpShowWindow    = 0x0040
 	hwndTopmost      = ^uintptr(0) // -1
-	sndAsync         = 0x0001
-	sndNoDefault     = 0x0002
-	sndAlias         = 0x00010000
 )
 
 func hwndOf(w *application.WebviewWindow) uintptr {
@@ -80,18 +73,4 @@ func activateToastWindow(w *application.WebviewWindow) {
 
 func deactivateToastWindow(w *application.WebviewWindow) {
 	setExStyle(hwndOf(w), wsExNoActivate, 0)
-}
-
-// playNotificationSound plays the user's own sound scheme entry for instant messages, so it
-// sounds like (and is muted like) every other notification on the machine.
-func playNotificationSound() {
-	for _, alias := range []string{"Notification.IM", "Notification.Default"} {
-		p, err := windows.UTF16PtrFromString(alias)
-		if err != nil {
-			continue
-		}
-		if r, _, _ := playSound.Call(uintptr(unsafe.Pointer(p)), 0, sndAlias|sndAsync|sndNoDefault); r != 0 {
-			return
-		}
-	}
 }

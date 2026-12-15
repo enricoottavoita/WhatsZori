@@ -676,3 +676,10 @@
   width: 140px;
   accent-color: var(--wz-accent);
 }
+
+.wz-attach__options {
+  display: flex;
+  align-items: center;
+  gap: var(--wz-space-4);
+  flex-wrap: wrap;
+}

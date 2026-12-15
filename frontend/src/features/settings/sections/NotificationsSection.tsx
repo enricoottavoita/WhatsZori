@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { BellRing, Info } from 'lucide-react';
+import { BellRing, Info, MonitorUp } from 'lucide-react';
 import { updateNews } from '../../../stores/news';
-import { backend, type AppSettings } from '../../../api';
+import { backend, type AppSettings, type StartupState } from '../../../api';
 import { useSettings } from '../../../stores/settings';
-import { toastError } from '../../../stores/toasts';
+import { toastError, toastInfo } from '../../../stores/toasts';
 import { Button, Segmented, Toggle } from '../../../ui';
 import { Group, Page } from './common';
+import { SoundPicker } from '../../sounds/SoundPicker';
 
 import { t } from '../../../i18n';
 type Notifications = AppSettings['notifications'];
@@ -89,6 +90,19 @@ export function NotificationsSection() {
           </div>
         )}
       </Group>
+      {n.enabled && n.sound && (
+        <Group title={t('Notification sound')}>
+          <p className="wz-setting-row__desc">
+            {t('Each chat can have its own sound too: chat info → Notification sound.')}
+          </p>
+          <SoundPicker
+            manage
+            value={n.soundId ?? ''}
+            extra={[{ id: '', label: t('System sound'), preview: 'system' }]}
+            onChange={(id) => set({ soundId: id || undefined })}
+          />
+        </Group>
+      )}
       <Group>
         <div className="wz-setting-row">
           <div>
@@ -110,6 +124,7 @@ export function NotificationsSection() {
           </Button>
         </div>
       </Group>
+      <StartupGroup />
       {backend.kind === 'wails' && (
         <Group title={t('Window')}>
           <Toggle
@@ -141,5 +156,80 @@ export function NotificationsSection() {
         />
       </Group>
     </Page>
+  );
+}
+
+export function useStartup() {
+  const [st, setSt] = useState<StartupState | null>(null);
+  useEffect(() => {
+    let alive = true;
+    backend.startup
+      .get()
+      .then((v) => alive && setSt(v))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const setAutostart = (on: boolean, tray: boolean) => {
+    setSt((cur) => cur && { ...cur, enabled: on, tray: on && tray });
+    backend.startup
+      .setAutostart(on, tray)
+      .catch((err) => {
+        toastError(err);
+        return backend.startup.get().then(setSt);
+      })
+      .catch(() => {});
+  };
+  const createShortcut = () =>
+    backend.startup
+      .createShortcut()
+      .then(() => {
+        setSt((cur) => cur && { ...cur, shortcutExists: true });
+        toastInfo(t('WhatsZori is on your desktop'));
+      })
+      .catch((err) => toastError(err));
+  return { st, setAutostart, createShortcut };
+}
+
+// starting with the computer, and a desktop shortcut
+function StartupGroup() {
+  const { st, setAutostart, createShortcut } = useStartup();
+  if (!st || (!st.supported && !st.shortcutSupported)) return null;
+  return (
+    <Group title={t('Startup')}>
+      {st.supported && (
+        <>
+          <Toggle
+            label={t('Start WhatsZori with the computer')}
+            description={t('Messages and notifications arrive without opening the app first.')}
+            checked={st.enabled}
+            onChange={(on) => setAutostart(on, st.tray)}
+          />
+          <Toggle
+            label={t('Start in the tray')}
+            description={t('Without the window; click the tray icon to open it.')}
+            checked={st.tray}
+            disabled={!st.enabled}
+            onChange={(tray) => setAutostart(true, tray)}
+          />
+        </>
+      )}
+      {st.shortcutSupported && (
+        <div className="wz-setting-row">
+          <div>
+            <div className="wz-setting-row__label">{t('Desktop shortcut')}</div>
+            <p className="wz-setting-row__desc">
+              {st.shortcutExists
+                ? t('There is one already; creating it again replaces it.')
+                : t('Opens WhatsZori from the desktop.')}
+            </p>
+          </div>
+          <Button icon={<MonitorUp size={16} />} onClick={() => void createShortcut()}>
+            {t('Create desktop shortcut')}
+          </Button>
+        </div>
+      )}
+    </Group>
   );
 }

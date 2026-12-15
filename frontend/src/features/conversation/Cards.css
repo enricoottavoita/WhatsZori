@@ -242,3 +242,132 @@
   margin: -10px -10px 0;
   object-fit: cover;
 }
+
+/* the card under a link */
+.wz-linkcard {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-width: 320px;
+  margin: 2px 0 6px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--wz-text-primary) 6%, transparent);
+  color: inherit;
+  text-decoration: none;
+}
+
+.wz-linkcard:hover {
+  background: color-mix(in srgb, var(--wz-text-primary) 10%, transparent);
+}
+
+.wz-linkcard__img {
+  display: block;
+  width: 100%;
+  max-height: 180px;
+  object-fit: cover;
+}
+
+.wz-linkcard__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--wz-accent);
+}
+
+.wz-linkcard__title {
+  font-weight: 600;
+  line-height: 1.3;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.wz-linkcard__desc {
+  color: var(--wz-text-secondary);
+  font-size: var(--wz-font-size-sm);
+  line-height: 1.35;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.wz-linkcard__host {
+  color: var(--wz-text-secondary);
+  font-size: var(--wz-font-size-xs);
+}
+
+/* a shared sticker pack */
+.wz-packcard {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 280px;
+  max-width: 320px;
+  margin: 2px 0 6px;
+  padding: 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--wz-text-primary) 6%, transparent);
+}
+
+.wz-packcard__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--wz-accent) 16%, transparent);
+  color: var(--wz-accent-text);
+}
+
+.wz-packcard__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.wz-packcard__name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wz-packcard__meta {
+  color: var(--wz-text-secondary);
+  font-size: var(--wz-font-size-sm);
+}
+
+.wz-packcard__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--wz-accent-fill, var(--wz-accent));
+  color: var(--wz-accent-fg);
+  font: inherit;
+  font-size: var(--wz-font-size-sm);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.wz-packcard__btn:disabled {
+  background: color-mix(in srgb, var(--wz-text-primary) 10%, transparent);
+  color: var(--wz-text-secondary);
+  cursor: default;
+}
+
+.wz-event__actions {
+  display: flex;
+  gap: 4px;
+  padding: 4px 8px 8px;
+  flex-wrap: wrap;
+}

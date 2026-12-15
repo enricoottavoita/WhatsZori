@@ -20,6 +20,13 @@ export function Answer(pk: string, id: string): $CancellablePromise<domain$0.Mes
 }
 
 /**
+ * CancelEvent marks one of our events as canceled for everyone.
+ */
+export function CancelEvent(pk: string): $CancellablePromise<void> {
+    return $Call.ByID(615493306, pk);
+}
+
+/**
  * Changes is the "Deleted & edited" feed. kind: "deleted", "edited" or "" for both; pass the last
  * item's at and pk to get the next page.
  */
@@ -46,6 +53,13 @@ export function Edit(pk: string, text: string): $CancellablePromise<void> {
 }
 
 /**
+ * EditEvent changes one of our events: everyone who has it sees the new details.
+ */
+export function EditEvent(pk: string, e: domain$0.EventDraft): $CancellablePromise<void> {
+    return $Call.ByID(4289070240, pk, e);
+}
+
+/**
  * Forward sends copies of the messages (oldest first) to up to five chats. It stops at the first
  * error, so the anti-spam limits end a forward that grew too big; sent says how many went out.
  */
@@ -62,6 +76,13 @@ export function GetEditHistory(pk: string): $CancellablePromise<domain$0.EditVer
  */
 export function GetMessages(jid: string, beforePk: string, limit: number): $CancellablePromise<domain$0.MessagePage> {
     return $Call.ByID(1399447316, jid, beforePk, limit);
+}
+
+/**
+ * LinkPreview is the card for a link in a message being written.
+ */
+export function LinkPreview(link: string): $CancellablePromise<domain$0.LinkPreview> {
+    return $Call.ByID(3499379224, link);
 }
 
 /**
@@ -139,6 +160,13 @@ export function SendAttachment(jid: string, token: string, caption: string, asFi
 }
 
 /**
+ * SendAttachmentSpoiler is SendAttachment behind a spoiler: blurred for the reader until tapped.
+ */
+export function SendAttachmentSpoiler(jid: string, token: string, caption: string, asFile: boolean): $CancellablePromise<domain$0.Message> {
+    return $Call.ByID(2566984003, jid, token, caption, asFile);
+}
+
+/**
  * SendContacts shares contacts (their JIDs) as contact cards.
  */
 export function SendContacts(jid: string, contacts: string[] | null): $CancellablePromise<domain$0.Message> {
@@ -171,11 +199,26 @@ export function SendScheduledNow(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * SendSpoiler is SendText behind a spoiler: the reader taps to see it.
+ */
+export function SendSpoiler(jid: string, text: string, replyToPk: string, mentions: string[] | null): $CancellablePromise<domain$0.Message> {
+    return $Call.ByID(3874727196, jid, text, replyToPk, mentions);
+}
+
+/**
  * SendText sends a text message; mentions are the JIDs of group members it mentions ("@<number>"
  * is in the text for each).
  */
 export function SendText(jid: string, text: string, replyToPk: string, mentions: string[] | null): $CancellablePromise<domain$0.Message> {
     return $Call.ByID(2446577561, jid, text, replyToPk, mentions);
+}
+
+/**
+ * SendTextLink sends text with the card for link (as written in the text) under it. If the card
+ * can't be made in time, the text goes without it.
+ */
+export function SendTextLink(jid: string, text: string, replyToPk: string, mentions: string[] | null, link: string): $CancellablePromise<domain$0.Message> {
+    return $Call.ByID(1806202445, jid, text, replyToPk, mentions, link);
 }
 
 /**

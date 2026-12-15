@@ -6,6 +6,7 @@ import { accountTitle, useAccounts } from '../../../stores/accounts';
 import { IconButton, Segmented, Toggle } from '../../../ui';
 import { Group, Page, Row } from './common';
 import { LockSettings } from '../../lock/LockSettings';
+import { HiddenSettings } from '../../hidden/Hidden';
 import { BlockedSection } from './BlockedSection';
 
 import { t } from '../../../i18n';
@@ -18,6 +19,7 @@ const RECEIPT_HELP: Record<ReadReceiptMode, string> = {
 export function PrivacySection() {
   const ghost = useSettings((s) => s.ghost);
   const setGhost = useSettings((s) => s.setGhost);
+  const linkPreviews = useSettings((s) => s.settings.chat?.linkPreviews !== false);
   const chats = useChats((s) => s.chats);
   // with several numbers, each has its own ghost mode
   const account = useAccounts((s) =>
@@ -115,8 +117,23 @@ export function PrivacySection() {
           )}
         </span>
       </p>
+      <Group title={t('Link previews')}>
+        <Toggle
+          label={t('Make previews of links I send')}
+          description={t(
+            'WhatsZori opens the page to make the card with its title and picture, as the phone does. The site sees your IP address. Received previews show either way.',
+          )}
+          checked={linkPreviews}
+          onChange={(on) =>
+            void useSettings
+              .getState()
+              .update((s) => ({ ...s, chat: { ...s.chat, linkPreviews: on } }))
+          }
+        />
+      </Group>
       <BlockedSection />
       <LockSettings />
+      <HiddenSettings />
     </Page>
   );
 }

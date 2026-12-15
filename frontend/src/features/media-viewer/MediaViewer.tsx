@@ -207,7 +207,8 @@ function Item({
   const isVideo = m.kind === 'video';
   const myJid = useConnection((st) => st.auth.me?.jid);
   const myName = useConnection((st) => st.auth.me?.name);
-  const url = backend.media.url(m.pk);
+  // opening it brings back a file cleared to free space
+  const url = backend.media.url(m.pk, false, true);
   const thumb = backend.media.url(m.pk, true);
   const { ref: stageRef, size } = useStageSize();
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);

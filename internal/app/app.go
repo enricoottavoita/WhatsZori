@@ -33,6 +33,7 @@ import (
 	"github.com/whatszori/WhatsZori/internal/security"
 	"github.com/whatszori/WhatsZori/internal/services"
 	"github.com/whatszori/WhatsZori/internal/settings"
+	"github.com/whatszori/WhatsZori/internal/sounds"
 	"github.com/whatszori/WhatsZori/internal/systheme"
 	"github.com/whatszori/WhatsZori/internal/transcribe"
 	"github.com/whatszori/WhatsZori/internal/update"
@@ -40,7 +41,7 @@ import (
 )
 
 // Version is overridden at build time with -ldflags "-X .../internal/app.Version=...".
-var Version = "1.3.0"
+var Version = "1.4.0-dev"
 
 const (
 	appID = "io.github.whatszori.whatszori"
@@ -64,10 +65,14 @@ type App struct {
 	guard    *security.Guard
 	notifier notify.Desktop
 	toasts   *toastWindow
+	chatWins *chatWindows
+	sleep    *sleeper
 	tray     *tray
 	uploads  *uploads.Store
 	quitting atomic.Bool
 	focused  atomic.Bool
+	// started into the tray with the window maximised last time: it maximises when first shown
+	maximiseOnShow atomic.Bool
 
 	mu     sync.Mutex
 	state  windowState
@@ -151,6 +156,12 @@ func New(cfg config.Config, frontend fs.FS) (*App, error) {
 		return nil
 	}
 	cur := acc.Current
+	// notification sounds and stickers' sounds: the built-in ones and the user's copies
+	soundLib, err := sounds.Open(filepath.Join(cfg.Paths.Root, "sounds"))
+	if err != nil {
+		return nil, err
+	}
+	sounds.SetDefault(soundLib)
 	// files waiting in the attachment preview; emptied on start and on quit
 	up, err := uploads.New(filepath.Join(cfg.Paths.Root, "uploads"))
 	if err != nil {
@@ -170,6 +181,19 @@ func New(cfg config.Config, frontend fs.FS) (*App, error) {
 		},
 	})
 	a.toasts = newToastWindow(a)
+	a.chatWins = newChatWindows(a)
+	a.sleep = &sleeper{a: a}
+	if cfg.Flags.Tray {
+		// started with the system into the tray: the page isn't loaded until the window is opened
+		a.sleep.sleeping.Store(true)
+	}
+	// while the page sleeps, Go keeps the unread badge and holds a notification's chat for it
+	acc.SetAsleep(a.sleep.asleep)
+	acc.OnUnread(func(n int) {
+		if a.sleep.asleep() {
+			a.SetUnread(n)
+		}
+	})
 	a.tray = newTray(a)
 	// Windows (and macOS) go through Wails' toast service; Linux talks the freedesktop spec
 	// itself, which GNOME, KDE and the rest share. See internal/notify.
@@ -192,7 +216,7 @@ func New(cfg config.Config, frontend fs.FS) (*App, error) {
 	lockSvc := services.NewLock(guard, acc, events.Wails{})
 	toastsSvc := &Toasts{t: a.toasts}
 	// what the lock screen (and the notification window) may still call
-	allowed := methodIDs(lockSvc, systemSvc, windowSvc, a.sysTheme, toastsSvc, a.tray.dock)
+	allowed := methodIDs(lockSvc, systemSvc, windowSvc, a.sysTheme, toastsSvc)
 	allowed[fnvID("github.com/whatszori/WhatsZori/internal/services.Settings.Get")] = true
 	for _, s := range toastService {
 		for id := range methodIDs(s.Instance()) {
@@ -221,6 +245,7 @@ func New(cfg config.Config, frontend fs.FS) (*App, error) {
 			application.NewService(services.NewAccounts(acc)),
 			application.NewService(services.NewChats(cur)),
 			application.NewService(services.NewCalls(cur)),
+			application.NewService(services.NewHidden(guard, acc)),
 			application.NewService(services.NewMessages(cur, filePicker{a}, up)),
 			application.NewService(services.NewProfile(cur)),
 			application.NewService(services.NewPrivacy(cur)),
@@ -230,11 +255,12 @@ func New(cfg config.Config, frontend fs.FS) (*App, error) {
 			application.NewService(pluginSvc),
 			application.NewService(services.NewMarketplace(market.New(cfg.Paths.Plugins, cfg.Paths.Themes, Version), pluginSvc)),
 			application.NewService(services.NewMedia(cur, desktop{a})),
+			application.NewService(services.NewStorage(cur)),
+			application.NewService(services.NewSounds(soundLib, cur)),
+			application.NewService(services.NewStartup()),
 			application.NewService(services.NewExport(cur, desktop{a})),
 			application.NewService(services.NewNotifications(cur)),
 			application.NewService(toastsSvc),
-			// unread badge on the taskbar button
-			application.NewService(a.tray.dock),
 		),
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(frontend),
@@ -258,6 +284,7 @@ func New(cfg config.Config, frontend fs.FS) (*App, error) {
 					http.NotFound(w, r)
 				}),
 				Uploads:   up.Handler(assets.UploadsPrefix),
+				Sounds:    sounds.Handler(assets.SoundsPrefix),
 				HTMLAttrs: a.htmlAttrs,
 				CSP:       pageCSP(),
 			})),
@@ -269,7 +296,10 @@ func New(cfg config.Config, frontend fs.FS) (*App, error) {
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
-		Windows: application.WindowsOptions{AdditionalBrowserArgs: debugBrowserArgs()},
+		Windows: application.WindowsOptions{
+			AdditionalBrowserArgs: append(append([]string{}, browserArgs...), debugBrowserArgs()...),
+			DisabledFeatures:      disabledFeatures,
+		},
 		OnShutdown: func() {
 			a.saveWindowState()
 			a.uploads.Close()
@@ -350,7 +380,7 @@ func (a *App) createWindow() {
 		MinHeight:        MinHeight,
 		InitialPosition:  application.WindowCentered,
 		BackgroundColour: a.startBackground(dark),
-		URL:              "/",
+		URL:              a.startURL(),
 		// shown once the saved position has been checked against the current screens
 		Hidden: true,
 		Windows: application.WindowsWindow{
@@ -373,6 +403,7 @@ func (a *App) createWindow() {
 			e.Cancel()
 			a.saveWindowState()
 			a.window.Hide()
+			a.sleep.hidden()
 			a.trayNotice()
 			return
 		}
@@ -387,6 +418,19 @@ func (a *App) createWindow() {
 		// stop the taskbar flash a notification started
 		a.window.Flash(false)
 	})
+	// back from the tray: Windows made the taskbar button anew, without the badge
+	a.window.OnWindowEvent(wailsevents.Common.WindowShow, func(*application.WindowEvent) {
+		application.InvokeAsync(a.tray.badge.apply)
+	})
+	// minimised: the webview keeps its memory low until it's back
+	a.window.OnWindowEvent(wailsevents.Common.WindowMinimise, func(*application.WindowEvent) {
+		application.InvokeAsync(func() { setMemoryTarget(a.window, true) })
+	})
+	for _, ev := range []wailsevents.WindowEventType{wailsevents.Common.WindowUnMinimise, wailsevents.Common.WindowRestore} {
+		a.window.OnWindowEvent(ev, func(*application.WindowEvent) {
+			application.InvokeAsync(func() { setMemoryTarget(a.window, false) })
+		})
+	}
 	a.window.OnWindowEvent(wailsevents.Common.WindowLostFocus, func(*application.WindowEvent) { a.focused.Store(false) })
 
 	a.wails.Event.OnApplicationEvent(wailsevents.Common.ApplicationStarted, func(*application.ApplicationEvent) {
@@ -413,8 +457,38 @@ func (a *App) createWindow() {
 	})
 }
 
+// startURL: the app, or an empty page when it starts in the tray (see inTray).
+func (a *App) startURL() string {
+	if a.sleep.asleep() {
+		return sleepURL
+	}
+	return "/"
+}
+
+// inTray decides, at startup, whether the window stays in the tray: started that way (with the
+// system), there is a tray, and the window wouldn't be needed to sign in or unlock.
+func (a *App) inTray() bool {
+	if !a.cfg.Flags.Tray {
+		return false
+	}
+	ok := a.tray.available() && a.accounts.Opened()
+	if ok {
+		c := a.accounts.Main()
+		ok = c != nil && c.Mgr.Status().State == domain.AuthLoggedIn
+	}
+	if !ok {
+		a.sleep.wake()
+	}
+	return ok
+}
+
 func (a *App) placeWindow() {
-	defer a.window.Show()
+	tray := a.inTray()
+	if tray {
+		a.sleep.hidden()
+	} else {
+		defer a.window.Show()
+	}
 
 	var screens []rect
 	for _, s := range a.wails.Screen.GetAll() {
@@ -434,7 +508,11 @@ func (a *App) placeWindow() {
 		a.window.Center()
 	}
 	if saved.Maximised {
-		a.window.Maximise()
+		if tray {
+			a.maximiseOnShow.Store(true)
+		} else {
+			a.window.Maximise()
+		}
 	}
 }
 
@@ -472,9 +550,11 @@ func (a *App) saveWindowState() {
 // ApplyTheme implements services.ThemeTarget.
 func (a *App) ApplyTheme(dark bool, background string) {
 	setNativeDark(a.window, dark)
-	if r, g, b, ok := systheme.ParseHex(background); ok {
+	r, g, b, ok := systheme.ParseHex(background)
+	if ok {
 		a.window.SetBackgroundColour(application.NewRGB(r, g, b))
 	}
+	a.chatWins.retheme(dark, application.NewRGB(r, g, b), ok)
 	a.mu.Lock()
 	a.state.Dark = &dark
 	if background != "" {
@@ -483,12 +563,20 @@ func (a *App) ApplyTheme(dark bool, background string) {
 	a.mu.Unlock()
 }
 
+// OpenChatWindow implements services.ThemeTarget.
+func (a *App) OpenChatWindow(jid, name string) { a.chatWins.show(jid, name) }
+
 func (a *App) focus() {
 	application.InvokeAsync(func() {
+		// a page asleep in the tray loads again first
+		a.sleep.wake()
 		if a.window.IsMinimised() {
 			a.window.UnMinimise()
 		}
 		a.window.Show()
+		if a.maximiseOnShow.Swap(false) {
+			a.window.Maximise()
+		}
 		a.window.Focus()
 	})
 }

@@ -4,14 +4,16 @@ import {
   backend,
   type AddResult,
   type ChatInfo,
+  type Contact,
   type GroupSettingKey,
   type JID,
   type JoinRequest,
 } from '../../api';
-import { t } from '../../i18n';
+import { plural, t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
 import { toBase64 } from '../../lib/wav';
 import { toastError, toastInfo } from '../../stores/toasts';
+import { useUI } from '../../stores/ui';
 import { Avatar, Button, Dialog, Input, Spinner, Toggle } from '../../ui';
 import { ContactPicker } from '../new-chat/ContactPicker';
 
@@ -29,7 +31,7 @@ export function canAddMembers(info: ChatInfo): boolean {
 }
 
 // a square JPEG of the middle of the picture, at most 640 px, as base64
-async function squareJpeg(file: File): Promise<string> {
+export async function squareJpeg(file: File): Promise<string> {
   const bmp = await createImageBitmap(file);
   const side = Math.min(bmp.width, bmp.height);
   const out = Math.min(640, side);
@@ -222,6 +224,167 @@ export function AddMembersDialog({
         }
       }}
     />
+  );
+}
+
+// New group: pick the people, then the name and photo. WhatsApp makes us the owner; whoever
+// couldn't be added is listed with the invite link.
+export function NewGroupDialog({ onClose }: { onClose: () => void }) {
+  const [people, setPeople] = useState<Contact[] | null>(null);
+  const [name, setName] = useState('');
+  const [photo, setPhoto] = useState<{ b64: string; url: string } | null>(null);
+  const [adminsShare, setAdminsShare] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<{ jid: JID; list: AddResult[] } | null>(null);
+  const file = useRef<HTMLInputElement>(null);
+
+  if (failed) {
+    return (
+      <Dialog
+        open
+        title={t('Group created')}
+        onClose={onClose}
+        width={420}
+        footer={<Button onClick={onClose}>{t('Close')}</Button>}
+      >
+        <p className="wz-group-results__lead">{t('These people couldn’t be added:')}</p>
+        <ul className="wz-group-results">
+          {failed.list.map((r) => (
+            <li key={r.jid}>
+              <b>{r.name}</b>: {REASON[r.reason ?? 'error'] ?? REASON.error}
+            </li>
+          ))}
+        </ul>
+        <InviteLinkBlock jid={failed.jid} />
+      </Dialog>
+    );
+  }
+
+  if (!people) {
+    return (
+      <ContactPicker
+        title={t('New group')}
+        action={t('Next')}
+        multiple
+        onClose={onClose}
+        onDone={async (picked) => {
+          setPeople(picked);
+          return false;
+        }}
+      />
+    );
+  }
+
+  const create = async () => {
+    setBusy(true);
+    try {
+      const res = await backend.chats.createGroup(
+        name.trim(),
+        people.map((p) => p.jid),
+        photo?.b64 ?? '',
+        adminsShare,
+      );
+      useUI.getState().openChat(res.chat.jid);
+      if (res.failed?.length) setFailed({ jid: res.chat.jid, list: res.failed });
+      else onClose();
+    } catch (err) {
+      toastError(err);
+      setBusy(false);
+    }
+  };
+
+  const pick = async (f: File | undefined) => {
+    if (!f) return;
+    try {
+      const b64 = await squareJpeg(f);
+      setPhoto({ b64, url: `data:image/jpeg;base64,${b64}` });
+    } catch (err) {
+      toastError(err);
+    }
+  };
+
+  return (
+    <Dialog
+      open
+      title={t('New group')}
+      onClose={onClose}
+      width={440}
+      footer={
+        <>
+          <Button onClick={() => setPeople(null)} disabled={busy}>
+            {t('Back')}
+          </Button>
+          <Button variant="primary" disabled={busy || !name.trim()} onClick={() => void create()}>
+            {busy ? <Spinner size={14} /> : t('Create')}
+          </Button>
+        </>
+      }
+    >
+      <div className="wz-group-edit">
+        <div className="wz-group-edit__photo">
+          <button
+            type="button"
+            className="wz-group-new__photo"
+            aria-label={t('Group photo')}
+            onClick={() => file.current?.click()}
+          >
+            {photo ? <img src={photo.url} alt="" /> : <ImagePlus size={26} />}
+          </button>
+          <div className="wz-group-edit__photo-buttons">
+            <Button size="sm" disabled={busy} onClick={() => file.current?.click()}>
+              <ImagePlus size={14} /> {photo ? t('Change photo') : t('Add a photo')}
+            </Button>
+            {photo && (
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => setPhoto(null)}>
+                <Trash2 size={14} /> {t('Remove photo')}
+              </Button>
+            )}
+          </div>
+          <input
+            ref={file}
+            type="file"
+            accept="image/*"
+            hidden
+            onChange={(e) => {
+              void pick(e.target.files?.[0]);
+              e.target.value = '';
+            }}
+          />
+        </div>
+        <label className="wz-group-edit__field">
+          <span>{t('Group name')}</span>
+          <Input
+            value={name}
+            maxLength={100}
+            autoFocus
+            onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && name.trim() && !busy) void create();
+            }}
+          />
+        </label>
+        <div className="wz-group-edit__field">
+          <span>{plural(people.length + 1, '{n} member', '{n} members')}</span>
+          <ul className="wz-group-new__people">
+            {people.map((p) => (
+              <li key={p.jid} title={p.name}>
+                <Avatar name={p.name} jid={p.jid} size={36} />
+                <span>{p.name}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="wz-group-new__share">
+          <Toggle
+            label={t('Only admins can share recent messages with new members')}
+            checked={adminsShare}
+            disabled={busy}
+            onChange={setAdminsShare}
+          />
+          <p>{t('Otherwise any member can send the last messages to people they add.')}</p>
+        </div>
+      </div>
+    </Dialog>
   );
 }
 
@@ -419,6 +582,13 @@ export function GroupSettingsToggles({
     { key: 'adminsAdd', label: t('Only admins can add members'), on: g.adminsAdd },
     { key: 'approval', label: t('Admins approve new members'), on: g.joinApproval },
   ];
+  // only known when the server answered; older groups may not have it
+  if (g.adminsShareHistory !== undefined)
+    rows.push({
+      key: 'adminsShareHistory',
+      label: t('Only admins can share recent messages with new members'),
+      on: g.adminsShareHistory,
+    });
   return (
     <>
       {rows.map((r) => (

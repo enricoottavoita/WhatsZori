@@ -8,6 +8,7 @@ import * as Calls from "./calls.js";
 import * as Chats from "./chats.js";
 import * as Contacts from "./contacts.js";
 import * as Export from "./export.js";
+import * as Hidden from "./hidden.js";
 import * as Lock from "./lock.js";
 import * as Marketplace from "./marketplace.js";
 import * as Media from "./media.js";
@@ -18,8 +19,11 @@ import * as Plugins from "./plugins.js";
 import * as Privacy from "./privacy.js";
 import * as Profile from "./profile.js";
 import * as Settings from "./settings.js";
+import * as Sounds from "./sounds.js";
+import * as Startup from "./startup.js";
 import * as Status from "./status.js";
 import * as Stickers from "./stickers.js";
+import * as Storage from "./storage.js";
 import * as System from "./system.js";
 import * as SystemTheme from "./systemtheme.js";
 import * as Themes from "./themes.js";
@@ -34,6 +38,7 @@ export {
     Chats,
     Contacts,
     Export,
+    Hidden,
     Lock,
     Marketplace,
     Media,
@@ -44,8 +49,11 @@ export {
     Privacy,
     Profile,
     Settings,
+    Sounds,
+    Startup,
     Status,
     Stickers,
+    Storage,
     System,
     SystemTheme,
     Themes,

@@ -13,7 +13,11 @@ import {
   StarOff,
   BellRing,
   EyeOff,
+  Eye,
+  AppWindow,
 } from 'lucide-react';
+import { backend } from '../../api';
+import { toastError } from '../../stores/toasts';
 import type { Chat, JID } from '../../api';
 import { communitySections, type ChatFilter, type ChatListView } from '../../stores/chat-selectors';
 import { CommunityHeading, FollowChannelRow } from './CommunityChannel';
@@ -25,6 +29,7 @@ import { ChatItem } from './ChatItem';
 import { NEWS_JID } from '../../stores/news';
 import { NewsSettingsDialog, hideNewsContact } from '../news/NewsView';
 import { ListsDialog } from './ListsDialog';
+import { hideChat } from '../hidden/Hidden';
 import './ChatList.css';
 
 import { t } from '../../i18n';
@@ -38,6 +43,8 @@ type Row =
 interface ChatListProps {
   view: ChatListView;
   showArchived: boolean;
+  // the hidden chats view
+  hidden?: boolean;
   query: string;
   filter: ChatFilter;
 }
@@ -68,7 +75,7 @@ function buildRows(view: ChatListView, showArchived: boolean, query: string): Ro
   return rows;
 }
 
-export function ChatList({ view, showArchived, query, filter }: ChatListProps) {
+export function ChatList({ view, showArchived, hidden, query, filter }: ChatListProps) {
   const activeChat = useUI((s) => s.activeChat);
   const openChat = useUI((s) => s.openChat);
   const typing = useChats((s) => s.typing);
@@ -177,6 +184,16 @@ export function ChatList({ view, showArchived, query, filter }: ChatListProps) {
       : menuChat
         ? [
             {
+              id: 'window',
+              label: t('Open in a new window'),
+              icon: <AppWindow />,
+              onSelect: () =>
+                void backend.window
+                  .openChat(menuChat.jid, menuChat.name)
+                  .catch((err) => toastError(err)),
+            },
+            { kind: 'separator', id: 's0' },
+            {
               id: 'pin',
               label: menuChat.pinned ? t('Unpin') : t('Pin'),
               icon: menuChat.pinned ? <PinOff /> : <Pin />,
@@ -208,6 +225,15 @@ export function ChatList({ view, showArchived, query, filter }: ChatListProps) {
               icon: <ListPlus />,
               onSelect: () => setListsFor(menuChat.jid),
             },
+            {
+              id: 'hide',
+              label: menuChat.hidden ? t('Unhide') : t('Hide chat'),
+              icon: menuChat.hidden ? <Eye /> : <EyeOff />,
+              onSelect: () =>
+                void (menuChat.hidden
+                  ? useChats.getState().setHidden(menuChat.jid, false)
+                  : hideChat(menuChat.jid)),
+            },
             { kind: 'separator', id: 's1' },
             {
               id: 'read',
@@ -227,17 +253,19 @@ export function ChatList({ view, showArchived, query, filter }: ChatListProps) {
         <p className="wz-empty-text">
           {query.trim()
             ? t('No chats match “{0}”', { 0: query.trim() })
-            : showArchived
-              ? t('No archived chats')
-              : filter === 'unread'
-                ? t('You’re all caught up')
-                : filter === 'communities'
-                  ? t('You’re not in any community')
-                  : filter === 'favorites'
-                    ? t('No favorites yet. Right-click a chat to add it.')
-                    : filter.startsWith('list:')
-                      ? t('This list is empty. Right-click a chat to add it.')
-                      : t('No chats here yet')}
+            : hidden
+              ? t('No hidden chats. Right-click a chat and choose Hide.')
+              : showArchived
+                ? t('No archived chats')
+                : filter === 'unread'
+                  ? t('You’re all caught up')
+                  : filter === 'communities'
+                    ? t('You’re not in any community')
+                    : filter === 'favorites'
+                      ? t('No favorites yet. Right-click a chat to add it.')
+                      : filter.startsWith('list:')
+                        ? t('This list is empty. Right-click a chat to add it.')
+                        : t('No chats here yet')}
         </p>
       </div>
     );

@@ -11,11 +11,13 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
 	waBinary "go.mau.fi/whatsmeow/binary"
+	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waWeb"
 	waStore "go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
+	"google.golang.org/protobuf/proto"
 )
 
 // Client is the part of whatsmeow we use. Outgoing presence, typing and read receipts are
@@ -65,6 +67,10 @@ type Client interface {
 	DecryptPollVote(ctx context.Context, vote *events.Message) (*waE2E.PollVoteMessage, error)
 	BuildPollVote(ctx context.Context, poll *types.MessageInfo, options []string) (*waE2E.Message, error)
 	BuildPollCreation(name string, options []string, selectable int) *waE2E.Message
+	// edits and add-ons sealed with the original message's secret (an event's edit, mostly)
+	DecryptSecretEncryptedMessage(ctx context.Context, evt *events.Message) (*waE2E.Message, error)
+	// BuildEventEdit seals the new version of one of our events for everyone who has it
+	BuildEventEdit(ctx context.Context, chat types.JID, id string, ev *waE2E.EventMessage) (*waE2E.Message, error)
 
 	// Blocked lists who we blocked; SetBlocked blocks or unblocks one person.
 	Blocked(ctx context.Context) ([]types.JID, error)
@@ -328,6 +334,56 @@ func (m *Meow) AllContacts(ctx context.Context) (map[types.JID]types.ContactInfo
 func (m *Meow) DecryptPollVote(ctx context.Context, vote *events.Message) (*waE2E.PollVoteMessage, error) {
 	return m.Cli.DecryptPollVote(ctx, vote)
 }
+func (m *Meow) DecryptSecretEncryptedMessage(ctx context.Context, evt *events.Message) (*waE2E.Message, error) {
+	return m.Cli.DecryptSecretEncryptedMessage(ctx, evt)
+}
+
+func (m *Meow) BuildEventEdit(ctx context.Context, chat types.JID, id string, ev *waE2E.EventMessage) (*waE2E.Message, error) {
+	plain, err := proto.Marshal(&waE2E.Message{EventMessage: ev})
+	if err != nil {
+		return nil, err
+	}
+	// whatsmeow kept the event's secret under the chat and the identity it went out with (a phone
+	// number or a LID, depending on the chat); the edit is sealed as that same sender
+	chats := []types.JID{chat}
+	if chat.Server == types.DefaultUserServer {
+		if lid, err := m.Cli.Store.LIDs.GetLIDForPN(ctx, chat); err == nil && !lid.IsEmpty() {
+			chats = append(chats, lid)
+		}
+	}
+	var sender, in types.JID
+	for _, c := range chats {
+		for _, own := range []types.JID{m.Cli.Store.GetLID(), m.Cli.Store.GetJID().ToNonAD()} {
+			if own.IsEmpty() {
+				continue
+			}
+			if secret, stored, err := m.Cli.Store.MsgSecrets.GetMessageSecret(ctx, c, own, id); err == nil && secret != nil {
+				sender, in = stored, c
+				if sender.IsEmpty() {
+					sender = own
+				}
+				break
+			}
+		}
+		if !sender.IsEmpty() {
+			break
+		}
+	}
+	if sender.IsEmpty() {
+		return nil, whatsmeow.ErrOriginalMessageSecretNotFound
+	}
+	ct, iv, err := m.Cli.DangerousInternals().EncryptMsgSecret(ctx, sender.ToNonAD(), in, sender.ToNonAD(), id, whatsmeow.EncSecretEventEdit, plain)
+	if err != nil {
+		return nil, err
+	}
+	return &waE2E.Message{SecretEncryptedMessage: &waE2E.SecretEncryptedMessage{
+		TargetMessageKey: &waCommon.MessageKey{RemoteJID: proto.String(chat.String()), FromMe: proto.Bool(true), ID: proto.String(id)},
+		EncPayload:       ct,
+		EncIV:            iv,
+		SecretEncType:    waE2E.SecretEncryptedMessage_EVENT_EDIT.Enum(),
+	}}, nil
+}
+
 func (m *Meow) BuildPollVote(ctx context.Context, poll *types.MessageInfo, options []string) (*waE2E.Message, error) {
 	return m.Cli.BuildPollVote(ctx, poll, options)
 }

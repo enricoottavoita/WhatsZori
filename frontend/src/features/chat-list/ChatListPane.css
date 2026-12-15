@@ -382,3 +382,16 @@
     animation: none;
   }
 }
+
+/* a longer title next to the header's buttons: one line, cut short if it must */
+.wz-chat-pane__title--fit {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* the hidden chats on their own: just the way back and the title */
+.wz-chat-pane__header--hidden .wz-chat-pane__actions {
+  display: none;
+}

@@ -60,3 +60,34 @@ func TestContactCardsAndEvent(t *testing.T) {
 		t.Fatal("nil raw")
 	}
 }
+
+func TestLinkPreview(t *testing.T) {
+	raw, _ := proto.Marshal(&waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+		Text: proto.String("see go.dev"), MatchedText: proto.String("go.dev"), Title: proto.String("The Go site"),
+		Description: proto.String("Build simple software"), JPEGThumbnail: []byte{0xff, 0xd8},
+	}})
+	p := linkPreview(raw)
+	if p == nil || p.URL != "https://go.dev" || p.Title != "The Go site" || p.Image == "" {
+		t.Fatalf("%+v", p)
+	}
+	plain, _ := proto.Marshal(&waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String("go.dev")}})
+	if linkPreview(plain) != nil || linkPreview(nil) != nil {
+		t.Error("a card from nothing")
+	}
+}
+
+func TestStickerPackOf(t *testing.T) {
+	raw, _ := proto.Marshal(&waE2E.Message{StickerPackMessage: &waE2E.StickerPackMessage{
+		StickerPackID: proto.String("pack-1"), Name: proto.String("Cats"), Publisher: proto.String("Anna"),
+		Stickers: []*waE2E.StickerPackMessage_Sticker{
+			{FileName: proto.String("a.webp")}, {FileName: proto.String("b.webp")}, {FileName: proto.String("c.was"), IsLottie: proto.Bool(true)},
+		},
+	}})
+	p := StickerPackOf(raw)
+	if p == nil || p.ID != "pack-1" || p.Name != "Cats" || p.Publisher != "Anna" || p.Count != 2 {
+		t.Fatalf("%+v", p)
+	}
+	if StickerPackOf(nil) != nil {
+		t.Error("a pack from nothing")
+	}
+}

@@ -41,13 +41,73 @@ export interface GroupSettings {
   joinApproval: boolean;
   // only admins add members
   adminsAdd: boolean;
+  // only admins share recent messages with people they add; missing when WhatsApp didn't say
+  adminsShareHistory?: boolean;
   isAdmin: boolean;
   isOwner: boolean;
   // people asking to join (admins only)
   requests: number;
 }
 
-export type GroupSettingKey = 'announce' | 'locked' | 'approval' | 'adminsAdd';
+// Settings → Storage
+export type StorageKind = 'photos' | 'videos' | 'audio' | 'documents' | 'stickers' | 'sounds';
+
+export interface ChatStorage {
+  jid: JID;
+  name: string;
+  isGroup: boolean;
+  bytes: number;
+  files: number;
+  kinds: Partial<Record<StorageKind, number>>;
+}
+
+export interface StorageUsage {
+  // downloaded files, each counted once
+  media: number;
+  kinds: Partial<Record<StorageKind, number>>;
+  database: number;
+  avatars: number;
+  // sounds the user added (kept unless cleared by name)
+  sounds: number;
+  // the chats with the most, biggest first
+  chats: ChatStorage[];
+}
+
+// a new group, and who WhatsApp didn't let us add to it
+export interface CreatedGroup {
+  chat: Chat;
+  failed?: AddResult[];
+}
+
+export type GroupSettingKey =
+  'announce' | 'locked' | 'approval' | 'adminsAdd' | 'adminsShareHistory';
+
+// a notification sound: one of WhatsZori's, or a copy of the user's
+export interface SoundInfo {
+  id: string;
+  name: string;
+  builtin: boolean;
+  size: number;
+  // ms
+  duration: number;
+  added?: number;
+}
+
+export interface SoundLibrary {
+  sounds: SoundInfo[];
+  // sticker content hash -> the sound the user gave it
+  stickers: Record<string, string>;
+}
+
+// starting with the system, and the desktop shortcut
+export interface StartupState {
+  supported: boolean;
+  enabled: boolean;
+  // starts in the tray, without the window
+  tray: boolean;
+  shortcutSupported: boolean;
+  shortcutExists: boolean;
+}
 
 export interface JoinRequest {
   jid: JID;
@@ -426,6 +486,12 @@ export interface Chat {
   official?: boolean;
   // a channel (one-way broadcasts)
   channel?: ChannelInfo;
+  // a group where only admins may send, and we aren't one
+  adminsOnly?: boolean;
+  // hidden chats: listed only after their password
+  hidden?: boolean;
+  // its own notification sound (a sound id); missing: the default one
+  sound?: string;
 }
 
 export interface CommunityRef {
@@ -467,8 +533,14 @@ export interface MediaInfo {
   gif?: boolean;
   // nothing to download: WhatsApp only gave the phone the keys (view once, mostly)
   unavailable?: boolean;
+  // removed in Settings → Storage; it comes back from WhatsApp when opened, while it's there
+  cleared?: boolean;
   // a voice note turned into text on this computer
   transcript?: string;
+  // an audio sticker: it has a sound of its own (media.soundUrl)
+  sound?: boolean;
+  // a sticker's content hash, to give it a sound of the user's choice
+  stickerKey?: string;
 }
 
 // a person mentioned in a message: the text has "@" + token where the app shows "@" + name
@@ -514,6 +586,14 @@ export interface DeletedInfo {
   at: number;
 }
 
+// the card under a link: the page's title, description and a small picture (a data: URL)
+export interface LinkPreview {
+  url: string;
+  title: string;
+  description?: string;
+  image?: string;
+}
+
 export interface Message {
   pk: MessagePK;
   id: string;
@@ -525,6 +605,8 @@ export interface Message {
   kind: MessageKind;
   text: string;
   media?: MediaInfo;
+  // the card under a link in the text
+  link?: LinkPreview;
   replyTo?: ReplyRef;
   status?: MessageStatus;
   editedAt?: number;
@@ -537,6 +619,8 @@ export interface Message {
   poll?: PollInfo;
   // "view once" media; WhatsZori keeps it anyway
   viewOnce?: boolean;
+  // sent behind a spoiler: blurred until tapped
+  spoiler?: boolean;
   reactions: Reaction[];
   // people mentioned in the text
   mentions?: Mention[];
@@ -549,6 +633,8 @@ export interface Message {
   // shared contacts
   contacts?: ContactCard[];
   event?: EventInfo;
+  // a shared sticker pack
+  stickerPack?: StickerPackInfo;
   // buttons, lists and the like from business accounts
   business?: BusinessInfo;
 }
@@ -723,6 +809,25 @@ export interface Sticker {
   url: string;
 }
 
+// a set of stickers kept on this computer: saved from a chat (id "wa-…") or made here ("my-…")
+export interface StickerPack {
+  id: string;
+  name: string;
+  publisher?: string;
+  stickers: Sticker[];
+}
+
+// a sticker pack shared in a chat
+export interface StickerPackInfo {
+  id: string;
+  name: string;
+  publisher?: string;
+  description?: string;
+  count: number;
+  // the StickerPack id it's saved under
+  folder: string;
+}
+
 export interface StatusItem {
   message: Message;
   // opened in WhatsZori
@@ -770,6 +875,8 @@ export interface AppSettings {
     // who wrote and what; off = just "New message"
     preview: boolean;
     sound: boolean;
+    // which sound: 'system' (or missing) for the system's, else a sound id
+    soundId?: string;
     // auto = WhatsZori's own on Windows, the system's elsewhere
     style: 'auto' | 'system' | 'whatszori';
   };
@@ -777,6 +884,11 @@ export interface AppSettings {
     keepDeleted: boolean;
     keepEditHistory: boolean;
     autoDownloadMedia: boolean;
+  };
+  // writing messages; absent keys mean on
+  chat?: {
+    // a card under links you send (WhatsZori opens the page to make it)
+    linkPreviews?: boolean;
   };
   plugins: Record<string, boolean>;
   themes: Record<string, boolean>;
@@ -788,6 +900,8 @@ export interface AppSettings {
   updates?: {
     autoCheck?: boolean;
   };
+  // the welcome card after the first sign-in (autostart, shortcut, tips) was dealt with
+  onboarding?: { done?: boolean };
   // the WhatsZori contact: hidden, which kinds of messages it shows, what was read (ms)
   news?: {
     hidden?: boolean;

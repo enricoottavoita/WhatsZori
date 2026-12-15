@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
-import { Clock, ImagePlus, Search, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import { Check, Clock, ImagePlus, Pencil, Plus, Search, Star, Trash2 } from 'lucide-react';
+import { useStickerPacks } from '../../stores/stickerPacks';
 import { backend, type JID, type Sticker } from '../../api';
 import { useMessages } from '../../stores/messages';
 import { toastError } from '../../stores/toasts';
@@ -208,11 +209,36 @@ function EmojiTab({ onEmoji }: { onEmoji: (e: string) => void }) {
   );
 }
 
+// which sticker set is open: the recent ones, My stickers, or a pack (its id)
+type Shelf = 'recent' | 'mine' | (string & {});
+
+const SHELF_KEY = 'wz-sticker-shelf';
+
+function savedShelf(): Shelf {
+  try {
+    return localStorage.getItem(SHELF_KEY) || 'mine';
+  } catch {
+    return 'mine';
+  }
+}
+
 function StickerTab({ jid, onSent }: { jid: JID; onSent: () => void }) {
   const [mine, setMine] = useState<Sticker[] | null>(null);
   const [recent, setRecent] = useState<Sticker[]>([]);
+  const packs = useStickerPacks((s) => s.packs);
+  const [shelf, setShelfState] = useState<Shelf>(savedShelf);
   const [busy, setBusy] = useState(false);
+  const [naming, setNaming] = useState<{ id: string | null; name: string } | null>(null);
   const file = useRef<HTMLInputElement>(null);
+
+  const setShelf = (s: Shelf) => {
+    setShelfState(s);
+    try {
+      localStorage.setItem(SHELF_KEY, s);
+    } catch {
+      // only a convenience
+    }
+  };
 
   const load = () => {
     backend.stickers
@@ -223,8 +249,14 @@ function StickerTab({ jid, onSent }: { jid: JID; onSent: () => void }) {
       .recent()
       .then(setRecent)
       .catch(() => setRecent([]));
+    void useStickerPacks.getState().load();
   };
   useEffect(load, []);
+
+  const pack = packs?.find((p) => p.id === shelf);
+  // a pack that went away falls back to My stickers
+  const open: Shelf = shelf === 'recent' || shelf === 'mine' || pack ? shelf : 'mine';
+  const own = !pack || pack.id.startsWith('my-');
 
   const send = async (s: Sticker) => {
     try {
@@ -242,12 +274,41 @@ function StickerTab({ jid, onSent }: { jid: JID; onSent: () => void }) {
     if (!f) return;
     setBusy(true);
     try {
-      await backend.stickers.add(await makeSticker(f));
+      const picture = await makeSticker(f);
+      if (pack) await backend.stickers.addTo(picture, pack.id);
+      else await backend.stickers.add(picture);
       load();
     } catch (err) {
       toastError(err, t('Could not make a sticker'));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const saveName = async () => {
+    if (!naming || !naming.name.trim()) return;
+    try {
+      if (naming.id) {
+        await backend.stickers.renamePack(naming.id, naming.name);
+      } else {
+        const p = await backend.stickers.createPack(naming.name);
+        setShelf(p.id);
+      }
+      setNaming(null);
+      void useStickerPacks.getState().load();
+    } catch (err) {
+      toastError(err);
+    }
+  };
+
+  const removePack = async (id: string, name: string) => {
+    if (!window.confirm(t('Remove the pack “{0}” and its stickers?', { 0: name }))) return;
+    try {
+      await backend.stickers.removePack(id);
+      setShelf('mine');
+      void useStickerPacks.getState().load();
+    } catch (err) {
+      toastError(err);
     }
   };
 
@@ -282,27 +343,104 @@ function StickerTab({ jid, onSent }: { jid: JID; onSent: () => void }) {
     </div>
   );
 
-  return (
-    <div className="wz-picker__body">
+  const addButton = own && (
+    <button
+      type="button"
+      className="wz-picker__add"
+      disabled={busy}
+      onClick={() => file.current?.click()}
+    >
+      {busy ? <Spinner size={12} /> : <ImagePlus size={14} />} {t('Add from a picture')}
+    </button>
+  );
+
+  let body: ReactNode;
+  if (naming) {
+    body = (
+      <form
+        className="wz-picker__naming"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void saveName();
+        }}
+      >
+        <h3 className="wz-picker__heading">{naming.id ? t('Rename pack') : t('New pack')}</h3>
+        <Input
+          autoFocus
+          maxLength={64}
+          placeholder={t('Pack name')}
+          aria-label={t('Pack name')}
+          value={naming.name}
+          onChange={(e) => setNaming({ ...naming, name: e.target.value })}
+        />
+        <div className="wz-picker__naming-buttons">
+          <button type="button" className="wz-picker__add" onClick={() => setNaming(null)}>
+            {t('Cancel')}
+          </button>
+          <button type="submit" className="wz-picker__add" disabled={!naming.name.trim()}>
+            <Check size={14} /> {naming.id ? t('Save') : t('Create')}
+          </button>
+        </div>
+      </form>
+    );
+  } else if (open === 'recent') {
+    body = (
+      <section>
+        <h3 className="wz-picker__heading">{t('From your chats')}</h3>
+        {recent.length === 0 ? (
+          <p className="wz-picker__empty">{t('Stickers from your chats show up here.')}</p>
+        ) : (
+          grid(recent, false)
+        )}
+      </section>
+    );
+  } else if (pack) {
+    body = (
+      <section>
+        <h3 className="wz-picker__heading">
+          <span className="wz-picker__pack-name" title={pack.publisher}>
+            {pack.name}
+          </span>
+          <span className="wz-picker__pack-actions">
+            {addButton}
+            {own && (
+              <button
+                type="button"
+                className="wz-picker__icon-btn"
+                aria-label={t('Rename pack')}
+                title={t('Rename pack')}
+                onClick={() => setNaming({ id: pack.id, name: pack.name })}
+              >
+                <Pencil size={13} />
+              </button>
+            )}
+            <button
+              type="button"
+              className="wz-picker__icon-btn wz-picker__icon-btn--danger"
+              aria-label={t('Remove pack')}
+              title={t('Remove pack')}
+              onClick={() => void removePack(pack.id, pack.name)}
+            >
+              <Trash2 size={13} />
+            </button>
+          </span>
+        </h3>
+        {pack.stickers.length === 0 ? (
+          <p className="wz-picker__empty">
+            {t('Add pictures to this pack; each becomes a sticker.')}
+          </p>
+        ) : (
+          grid(pack.stickers, own)
+        )}
+      </section>
+    );
+  } else {
+    body = (
       <section>
         <h3 className="wz-picker__heading">
           {t('My stickers')}
-          <button
-            type="button"
-            className="wz-picker__add"
-            disabled={busy}
-            onClick={() => file.current?.click()}
-          >
-            {busy ? <Spinner size={12} /> : <ImagePlus size={14} />} {t('Add from a picture')}
-          </button>
+          {addButton}
         </h3>
-        <input
-          ref={file}
-          type="file"
-          accept="image/png,image/jpeg,image/webp,image/gif"
-          hidden
-          onChange={(e) => void add(e)}
-        />
         {mine && mine.length === 0 ? (
           <p className="wz-picker__empty">
             {t(
@@ -313,12 +451,77 @@ function StickerTab({ jid, onSent }: { jid: JID; onSent: () => void }) {
           grid(mine ?? [], true)
         )}
       </section>
-      {recent.length > 0 && (
-        <section>
-          <h3 className="wz-picker__heading">{t('From your chats')}</h3>
-          {grid(recent, false)}
-        </section>
-      )}
-    </div>
+    );
+  }
+
+  return (
+    <>
+      <div className="wz-picker__shelves" role="tablist" aria-label={t('Sticker packs')}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={open === 'recent' && !naming}
+          className="wz-picker__shelf"
+          title={t('From your chats')}
+          onClick={() => {
+            setNaming(null);
+            setShelf('recent');
+          }}
+        >
+          <Clock size={18} />
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={open === 'mine' && !naming}
+          className="wz-picker__shelf"
+          title={t('My stickers')}
+          onClick={() => {
+            setNaming(null);
+            setShelf('mine');
+          }}
+        >
+          <Star size={18} />
+        </button>
+        {(packs ?? []).map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            role="tab"
+            aria-selected={open === p.id && !naming}
+            className="wz-picker__shelf"
+            title={p.name}
+            onClick={() => {
+              setNaming(null);
+              setShelf(p.id);
+            }}
+            style={p.stickers[0] ? { backgroundImage: `url("${p.stickers[0].url}")` } : undefined}
+          >
+            {!p.stickers[0] && (
+              <span className="wz-picker__shelf-letter">{p.name.slice(0, 1)}</span>
+            )}
+          </button>
+        ))}
+        <button
+          type="button"
+          className="wz-picker__shelf wz-picker__shelf--new"
+          title={t('New pack')}
+          aria-label={t('New pack')}
+          onClick={() => setNaming({ id: null, name: '' })}
+        >
+          <Plus size={16} />
+        </button>
+      </div>
+      <div className="wz-picker__body">
+        <input
+          ref={file}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          hidden
+          onChange={(e) => void add(e)}
+        />
+        {body}
+      </div>
+    </>
   );
 }

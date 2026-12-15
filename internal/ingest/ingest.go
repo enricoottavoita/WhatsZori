@@ -402,7 +402,7 @@ func (in *Ingester) message(ctx context.Context, tx *sql.Tx, fx *effects, e *eve
 	if info.IsFromMe && me != "" {
 		sender = me
 	}
-	msg := unwrapMore(e.Message)
+	msg, spoiler := unwrapMore(e.Message)
 	ts := ms(info.Timestamp)
 
 	if pm := msg.GetProtocolMessage(); pm != nil {
@@ -432,6 +432,9 @@ func (in *Ingester) message(ctx context.Context, tx *sql.Tx, fx *effects, e *eve
 		// an edited channel post comes as the new content under the original id
 		return in.edit(ctx, tx, fx, chat, info.ID, sender, info.IsFromMe, msg, ms(nm.EditTS))
 	}
+	if se := msg.GetSecretEncryptedMessage(); se.GetSecretEncType() == waE2E.SecretEncryptedMessage_EVENT_EDIT {
+		return in.eventEdit(ctx, tx, fx, e, chat, sender, ts)
+	}
 	if pu := msg.GetPollUpdateMessage(); pu != nil {
 		return in.pollVote(ctx, tx, fx, e, chat, sender, ts)
 	}
@@ -455,6 +458,7 @@ func (in *Ingester) message(ctx context.Context, tx *sql.Tx, fx *effects, e *eve
 		ChatJID: chat, MsgID: info.ID, SenderJID: sender, FromMe: info.IsFromMe, PushName: info.PushName, TS: ts,
 		Kind: c.kind, Body: c.body, IsEphemeral: e.IsEphemeral || c.expiration > 0, IsViewOnce: e.IsViewOnce || isViewOnce(msg), Raw: raw,
 		ForwardScore: c.forwardScore,
+		IsSpoiler:    e.IsSpoiler || spoiler,
 		ServerID:     int64(info.ServerID),
 		// history is old news: no read receipts for it later, whatever the ghost mode
 		// and channel posts never get read receipts (we send no "viewed" for them)
@@ -544,6 +548,12 @@ func (in *Ingester) message(ctx context.Context, tx *sql.Tx, fx *effects, e *eve
 		// something already read on the phone
 		if unread && !repo.IsChannel(chat) {
 			fx.notify = append(fx.notify, pk)
+		}
+	}
+	if live && created && info.IsFromMe && chat != repo.StatusChat && !repo.IsChannel(chat) {
+		// written on another of our devices: like WhatsApp, a reply means what came before was read
+		if err := in.readUpTo(ctx, tx, fx, chat, ts); err != nil {
+			return err
 		}
 	}
 	fx.msgs = append(fx.msgs, pk)
@@ -753,6 +763,61 @@ func (in *Ingester) reaction(ctx context.Context, tx *sql.Tx, fx *effects, chat,
 	return nil
 }
 
+// eventEdit opens an event's new version (sealed with the event's secret) and puts it in place.
+func (in *Ingester) eventEdit(ctx context.Context, tx *sql.Tx, fx *effects, e *events.Message, chat, sender string, ts int64) error {
+	cli := in.cli()
+	if cli == nil {
+		return nil
+	}
+	dec, err := cli.DecryptSecretEncryptedMessage(ctx, e)
+	if err != nil {
+		in.log.Debug("event edit", "error", redact.Digits(err.Error()))
+		return nil
+	}
+	target := e.Message.GetSecretEncryptedMessage().GetTargetMessageKey().GetID()
+	return in.applyEventEdit(ctx, tx, fx, chat, target, sender, e.Info.IsFromMe, dec.GetEventMessage(), ts)
+}
+
+func (in *Ingester) applyEventEdit(ctx context.Context, tx *sql.Tx, fx *effects, chat, targetID, editor string, editorFromMe bool, ev *waE2E.EventMessage, at int64) error {
+	if ev == nil || targetID == "" {
+		return nil
+	}
+	m, err := repo.GetMessageByID(ctx, tx, chat, targetID)
+	if errors.Is(err, repo.ErrNotFound) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if m.Kind != repo.KindEvent || m.FromMe != editorFromMe || (!m.FromMe && m.SenderJID != editor) {
+		return nil
+	}
+	var cur waE2E.Message
+	if m.Raw != nil {
+		if err := proto.Unmarshal(m.Raw, &cur); err != nil {
+			return nil
+		}
+	}
+	cur.EventMessage = ev
+	raw, err := proto.Marshal(&cur)
+	if err != nil {
+		return err
+	}
+	if err := repo.ReplaceContent(ctx, tx, m.PK, raw, "📅 "+ev.GetName(), at); err != nil {
+		return err
+	}
+	fx.msgs = append(fx.msgs, m.PK)
+	fx.chats[chat] = true
+	return nil
+}
+
+// ApplyLocalEventEdit records a change to one of our events, which whatsmeow doesn't echo back.
+func (in *Ingester) ApplyLocalEventEdit(ctx context.Context, chat, msgID string, ev *waE2E.EventMessage, at int64) error {
+	me := in.Me(ctx)
+	return in.run(ctx, func(tx *sql.Tx, fx *effects) error {
+		return in.applyEventEdit(ctx, tx, fx, chat, msgID, me, true, ev, at)
+	})
+}
+
 // pollVote decrypts someone's vote and stores it. A vote we can't decrypt (we never saw the poll,
 // so there's no secret) is dropped; it isn't worth failing the message for.
 func (in *Ingester) pollVote(ctx context.Context, tx *sql.Tx, fx *effects, e *events.Message, chat, voter string, ts int64) error {
@@ -824,6 +889,19 @@ func (in *Ingester) ApplyLocalReaction(ctx context.Context, chat, msgID, emoji s
 // incoming ones (read-self).
 var statusRank = map[string]int{"": 0, "failed": 0, "pending": 1, "sent": 2, "delivered": 3, "read": 4}
 
+// readUpTo notes the chat was read up to ts elsewhere and counts what's left after it.
+func (in *Ingester) readUpTo(ctx context.Context, tx *sql.Tx, fx *effects, chat string, ts int64) error {
+	if err := repo.ReadElsewhere(ctx, tx, chat, ts); err != nil {
+		return err
+	}
+	n, err := repo.CountIncomingAfter(ctx, tx, chat, ts)
+	if err != nil {
+		return err
+	}
+	fx.chats[chat] = true
+	return repo.SetUnread(ctx, tx, chat, n)
+}
+
 func (in *Ingester) receipt(ctx context.Context, tx *sql.Tx, fx *effects, e *events.Receipt) error {
 	if skipChat(e.Chat) || len(e.MessageIDs) == 0 {
 		return nil
@@ -832,8 +910,11 @@ func (in *Ingester) receipt(ctx context.Context, tx *sql.Tx, fx *effects, e *eve
 	chat := in.jids.Key(ctx, e.Chat)
 	ts := ms(e.Timestamp)
 
-	switch e.Type {
-	case types.ReceiptTypeReadSelf, types.ReceiptTypePlayedSelf:
+	// read on another of our devices: read-self when read receipts are off in privacy, else a plain
+	// read (or played) that comes from us
+	selfRead := e.Type == types.ReceiptTypeReadSelf || e.Type == types.ReceiptTypePlayedSelf ||
+		e.IsFromMe && (e.Type == types.ReceiptTypeRead || e.Type == types.ReceiptTypePlayed)
+	if selfRead {
 		if err := repo.MarkReadSent(ctx, tx, chat, e.MessageIDs); err != nil {
 			return err
 		}
@@ -843,16 +924,7 @@ func (in *Ingester) receipt(ctx context.Context, tx *sql.Tx, fx *effects, e *eve
 		if err != nil {
 			return err
 		}
-		upto := max(maxTS, ts)
-		if err := repo.ReadElsewhere(ctx, tx, chat, upto); err != nil {
-			return err
-		}
-		n, err := repo.CountIncomingAfter(ctx, tx, chat, upto)
-		if err != nil {
-			return err
-		}
-		fx.chats[chat] = true
-		return repo.SetUnread(ctx, tx, chat, n)
+		return in.readUpTo(ctx, tx, fx, chat, max(maxTS, ts))
 	}
 
 	var typ string
@@ -972,7 +1044,7 @@ func (in *Ingester) UpsertGroup(ctx context.Context, tx *sql.Tx, fx *effects, g 
 	}
 	if err := repo.UpsertGroup(ctx, tx, repo.GroupMeta{JID: jid, Name: g.Name, Description: g.Topic,
 		CreatedAt: ms(g.GroupCreated), CreatedBy: creator, MemberCount: len(g.Participants),
-		IsCommunity: g.IsParent, ParentJID: parent, IsAnnounce: g.IsDefaultSubGroup}); err != nil {
+		IsCommunity: g.IsParent, ParentJID: parent, IsAnnounce: g.IsDefaultSubGroup, AdminsOnly: g.IsAnnounce}); err != nil {
 		return err
 	}
 	if !g.GroupCreated.IsZero() {
@@ -1018,6 +1090,11 @@ func (in *Ingester) groupChange(ctx context.Context, tx *sql.Tx, fx *effects, e 
 	}
 	if e.Topic != nil {
 		if err := repo.SetGroupDescription(ctx, tx, jid, e.Topic.Topic); err != nil {
+			return err
+		}
+	}
+	if e.Announce != nil {
+		if err := repo.SetAdminsOnly(ctx, tx, jid, e.Announce.IsAnnounce); err != nil {
 			return err
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/whatszori/WhatsZori/internal/domain"
+	"github.com/whatszori/WhatsZori/internal/sticker"
 )
 
 // Contact cards (vCards) and events, read from the stored raw proto for the bubbles.
@@ -96,6 +97,60 @@ func ParseVCard(v string) domain.ContactCard {
 
 func unescapeVCard(s string) string {
 	return strings.NewReplacer(`\,`, ",", `\;`, ";", `\n`, " ", `\N`, " ", `\\`, `\`).Replace(s)
+}
+
+// StickerPackOf reads a shared sticker pack from the stored message (nil if it isn't one).
+func StickerPackOf(raw []byte) *domain.StickerPackInfo {
+	m := StickerPackMessage(raw)
+	if m == nil {
+		return nil
+	}
+	n := 0
+	for _, s := range m.GetStickers() {
+		if !s.GetIsLottie() {
+			n++
+		}
+	}
+	return &domain.StickerPackInfo{ID: m.GetStickerPackID(), Name: m.GetName(), Publisher: m.GetPublisher(),
+		Description: m.GetPackDescription(), Count: n, Folder: sticker.SharedPackID(m.GetStickerPackID(), m.GetName())}
+}
+
+// StickerPackMessage is the stored proto of a shared sticker pack, for downloading it.
+func StickerPackMessage(raw []byte) *waE2E.StickerPackMessage {
+	var msg waE2E.Message
+	if raw == nil || proto.Unmarshal(raw, &msg) != nil {
+		return nil
+	}
+	return msg.GetStickerPackMessage()
+}
+
+// hasLink is a cheap check before decoding the stored message for its link card.
+func hasLink(text string) bool {
+	return strings.Contains(text, "http") || strings.Contains(text, "www.") || strings.Contains(text, ".")
+}
+
+// linkPreview reads the card under a link (title, description, picture) from the stored message.
+func linkPreview(raw []byte) *domain.LinkPreview {
+	var msg waE2E.Message
+	if raw == nil || proto.Unmarshal(raw, &msg) != nil {
+		return nil
+	}
+	et := msg.GetExtendedTextMessage()
+	if et == nil || strings.TrimSpace(et.GetTitle()) == "" {
+		return nil
+	}
+	link := et.GetMatchedText()
+	if link == "" {
+		return nil
+	}
+	if !strings.Contains(link, "://") {
+		link = "https://" + link
+	}
+	p := &domain.LinkPreview{URL: link, Title: et.GetTitle(), Description: et.GetDescription()}
+	if b := et.GetJPEGThumbnail(); len(b) > 0 && len(b) <= 128<<10 {
+		p.Image = "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(b)
+	}
+	return p
 }
 
 // eventInfo reads either form: phones now send an EventInviteMessage (title, times, place name,

@@ -55,6 +55,26 @@ export function MessageList({ chat }: { chat: Chat }) {
   // messages that came in while it's open slide in; the ones already there don't
   const [openedAt] = useState(() => Date.now());
 
+  // The virtualizer drops size changes that land during a smooth scroll (a photo loading as the
+  // list glides by) and never hears of them again: the rows below then overlap it. So the rendered
+  // rows are measured again once it settles: their layout box (the slide-in's transform doesn't count)
+  const resyncFrame = useRef(0);
+  const resyncSoon = useCallback(() => {
+    if (resyncFrame.current) return;
+    resyncFrame.current = requestAnimationFrame(() => {
+      resyncFrame.current = 0;
+      const v = virtualizerRef.current;
+      const el = scrollRef.current;
+      if (!v || !el || v.isScrolling) return;
+      for (const row of el.querySelectorAll<HTMLElement>(':scope > div > [data-index]')) {
+        const i = Number(row.dataset.index);
+        const h = row.offsetHeight;
+        const vi = v.measurementsCache[i];
+        if (h > 0 && vi && vi.size !== h) v.resizeItem(i, h);
+      }
+    });
+  }, []);
+
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
@@ -63,7 +83,25 @@ export function MessageList({ chat }: { chat: Chat }) {
     overscan: 10,
     paddingStart: 12,
     paddingEnd: 8,
+    onChange: (v) => {
+      if (!v.isScrolling) resyncSoon();
+    },
   });
+  const virtualizerRef = useRef(virtualizer);
+  virtualizerRef.current = virtualizer;
+
+  useEffect(() => {
+    // back from hidden or minimised: nothing was measured while it wasn't drawn
+    const onShow = () => document.visibilityState === 'visible' && resyncSoon();
+    document.addEventListener('visibilitychange', onShow);
+    window.addEventListener('focus', onShow);
+    return () => {
+      document.removeEventListener('visibilitychange', onShow);
+      window.removeEventListener('focus', onShow);
+      cancelAnimationFrame(resyncFrame.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once
+  }, []);
 
   useEffect(() => {
     void useMessages.getState().loadInitial(jid);
@@ -228,6 +266,9 @@ export function MessageList({ chat }: { chat: Chat }) {
         onPointerDown={markUserScroll}
         onKeyDown={markUserScroll}
         onTouchMove={markUserScroll}
+        // a picture or video that loaded may have changed its row's height
+        onLoadCapture={resyncSoon}
+        onLoadedMetadataCapture={resyncSoon}
         role="log"
         aria-label={t('Messages with {0}', { 0: chat.name })}
         aria-live="polite"

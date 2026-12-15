@@ -110,6 +110,12 @@ type Chat struct {
 	Official bool `json:"official,omitempty"`
 	// a channel (WhatsApp's one-way broadcasts)
 	Channel *ChannelInfo `json:"channel,omitempty"`
+	// a group where only admins may send, and we aren't one
+	AdminsOnly bool `json:"adminsOnly,omitempty"`
+	// hidden chats: listed only after their password
+	Hidden bool `json:"hidden,omitempty"`
+	// its own notification sound (a sound id); empty: the default one
+	Sound string `json:"sound,omitempty"`
 }
 
 type CommunityRef struct {
@@ -142,6 +148,64 @@ type GroupMember struct {
 	IsOwner bool `json:"isOwner,omitempty"`
 }
 
+// StorageUsage is Settings → Storage: what WhatsZori keeps on this computer, in bytes.
+type StorageUsage struct {
+	// downloaded attachments (each file once, however many messages share it)
+	Media int64 `json:"media"`
+	// by kind: photos, videos, audio, documents, stickers
+	Kinds map[string]int64 `json:"kinds"`
+	// the chats' databases
+	Database int64 `json:"database"`
+	// profile photos
+	Avatars int64 `json:"avatars"`
+	// notification and sticker sounds the user added (not cleared unless asked for)
+	Sounds int64 `json:"sounds"`
+	// the chats with the most, biggest first
+	Chats []ChatStorage `json:"chats"`
+}
+
+// StartupState is starting with the system and the desktop shortcut, as they are now.
+type StartupState struct {
+	Supported bool `json:"supported"`
+	Enabled   bool `json:"enabled"`
+	// starts in the tray, without the window
+	Tray              bool `json:"tray"`
+	ShortcutSupported bool `json:"shortcutSupported"`
+	ShortcutExists    bool `json:"shortcutExists"`
+}
+
+// SoundInfo is a notification sound: one of WhatsZori's, or a copy of the user's.
+type SoundInfo struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Builtin bool   `json:"builtin"`
+	Size    int64  `json:"size"`
+	// ms
+	Duration int   `json:"duration"`
+	Added    int64 `json:"added,omitempty"`
+}
+
+type SoundLibrary struct {
+	Sounds []SoundInfo `json:"sounds"`
+	// sticker content hash -> the sound the user gave it
+	Stickers map[string]string `json:"stickers"`
+}
+
+type ChatStorage struct {
+	JID     string           `json:"jid"`
+	Name    string           `json:"name"`
+	IsGroup bool             `json:"isGroup"`
+	Bytes   int64            `json:"bytes"`
+	Files   int              `json:"files"`
+	Kinds   map[string]int64 `json:"kinds"`
+}
+
+// CreatedGroup is a new group and the people WhatsApp didn't let us add to it.
+type CreatedGroup struct {
+	Chat   Chat        `json:"chat"`
+	Failed []AddResult `json:"failed,omitempty"`
+}
+
 // GroupSettings is what the group's admins control, read live from WhatsApp when its info opens.
 type GroupSettings struct {
 	// only admins send messages
@@ -152,6 +216,8 @@ type GroupSettings struct {
 	JoinApproval bool `json:"joinApproval"`
 	// only admins add members
 	AdminsAdd bool `json:"adminsAdd"`
+	// only admins share recent messages with people they add; nil when WhatsApp didn't say
+	AdminsShareHistory *bool `json:"adminsShareHistory,omitempty"`
 	// we're an admin / the owner
 	IsAdmin bool `json:"isAdmin"`
 	IsOwner bool `json:"isOwner"`
@@ -285,8 +351,14 @@ type MediaInfo struct {
 	Gif bool `json:"gif,omitempty"`
 	// nothing to download: WhatsApp gave the keys to the phone only (view once, mostly)
 	Unavailable bool `json:"unavailable,omitempty"`
+	// the file was removed to free space; it comes back from WhatsApp when opened, while it's there
+	Cleared bool `json:"cleared,omitempty"`
 	// a voice note turned into text on this computer
 	Transcript string `json:"transcript,omitempty"`
+	// an audio sticker: it has a sound of its own, at /wz-media/<pk>?part=sound
+	Sound bool `json:"sound,omitempty"`
+	// a sticker's content hash (hex): the same sticker anywhere, to give it a sound of the user's choice
+	StickerKey string `json:"stickerKey,omitempty"`
 }
 
 // a person mentioned in a message: the text has "@" + Token where the app shows "@" + Name
@@ -467,17 +539,28 @@ type DeletedInfo struct {
 	At     int64  `json:"at"`
 }
 
+// LinkPreview is the card under a link: the page's title, description and a small picture.
+type LinkPreview struct {
+	URL         string `json:"url"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+	// a data: URL, or empty
+	Image string `json:"image,omitempty"`
+}
+
 type Message struct {
-	PK             string        `json:"pk"`
-	ID             string        `json:"id"`
-	ChatJID        string        `json:"chatJid"`
-	SenderJID      string        `json:"senderJid"`
-	SenderName     string        `json:"senderName"`
-	FromMe         bool          `json:"fromMe"`
-	Timestamp      int64         `json:"timestamp"`
-	Kind           MessageKind   `json:"kind"`
-	Text           string        `json:"text"`
-	Media          *MediaInfo    `json:"media,omitempty"`
+	PK         string      `json:"pk"`
+	ID         string      `json:"id"`
+	ChatJID    string      `json:"chatJid"`
+	SenderJID  string      `json:"senderJid"`
+	SenderName string      `json:"senderName"`
+	FromMe     bool        `json:"fromMe"`
+	Timestamp  int64       `json:"timestamp"`
+	Kind       MessageKind `json:"kind"`
+	Text       string      `json:"text"`
+	Media      *MediaInfo  `json:"media,omitempty"`
+	// the card under a link in the text
+	Link           *LinkPreview  `json:"link,omitempty"`
 	ReplyTo        *ReplyRef     `json:"replyTo,omitempty"`
 	Status         MessageStatus `json:"status,omitempty"`
 	EditedAt       int64         `json:"editedAt,omitempty"`
@@ -489,6 +572,8 @@ type Message struct {
 	Poll      *PollInfo `json:"poll,omitempty"`
 	// a "view once" photo, video or voice note; WhatsZori keeps it anyway
 	ViewOnce bool `json:"viewOnce,omitempty"`
+	// sent behind a spoiler: blurred until tapped
+	Spoiler bool `json:"spoiler,omitempty"`
 	// sent as a disappearing message (kept here anyway)
 	Disappearing bool `json:"disappearing,omitempty"`
 	// a channel post: how many saw it
@@ -502,6 +587,8 @@ type Message struct {
 	Contacts []ContactCard `json:"contacts,omitempty"`
 	// an event
 	Event *EventInfo `json:"event,omitempty"`
+	// a shared sticker pack
+	StickerPack *StickerPackInfo `json:"stickerPack,omitempty"`
 	// buttons, lists and the like from business accounts
 	Business *BusinessInfo `json:"business,omitempty"`
 }
@@ -646,6 +733,26 @@ type PluginChangedEvent struct {
 type Sticker struct {
 	ID  string `json:"id"`
 	URL string `json:"url"`
+}
+
+// StickerPack is a set of stickers kept on this computer: one saved from a chat, or one the user
+// filled.
+type StickerPack struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Publisher string    `json:"publisher,omitempty"`
+	Stickers  []Sticker `json:"stickers"`
+}
+
+// StickerPackInfo is a sticker pack shared in a chat, before it's saved.
+type StickerPackInfo struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Publisher   string `json:"publisher,omitempty"`
+	Description string `json:"description,omitempty"`
+	Count       int    `json:"count"`
+	// the folder it's kept in once saved (StickerPack.ID), to tell whether it is
+	Folder string `json:"folder"`
 }
 
 type EditVersion struct {

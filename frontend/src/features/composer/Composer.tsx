@@ -12,6 +12,7 @@ import {
   CalendarPlus,
   Check,
   Clock,
+  EyeOff,
   Contact,
   Image as ImageIcon,
   MapPin,
@@ -38,6 +39,7 @@ import { encodeMentions, useMentionPicker } from './mentions';
 import { useQuickReplies } from './quickReplies';
 import { hasFormatting, toWhatsApp } from '../../lib/markdown';
 import { LivePreview } from './LivePreview';
+import { LinkCardBar, useLinkCard } from './LinkCard';
 import './Composer.css';
 
 import { t } from '../../i18n';
@@ -164,7 +166,9 @@ export function Composer({ chat }: { chat: Chat }) {
     });
   });
 
-  const submit = () => {
+  const linkCard = useLinkCard(editMsg ? '' : text);
+
+  const submit = (spoiler = false) => {
     const value = text.trim();
     if (!value) return;
     if (editMsg) {
@@ -178,9 +182,10 @@ export function Composer({ chat }: { chat: Chat }) {
     const out = encodeMentions(toWhatsApp(value), picked);
     ui.setDraft(jid, '');
     if (replyTo) ui.cancelComposerMode(jid);
+    const link = linkCard.link && out.text.includes(linkCard.link) ? linkCard.link : null;
     void useMessages
       .getState()
-      .send(jid, out.text, replyTo, out.jids)
+      .send(jid, out.text, replyTo, out.jids, spoiler ? null : link, spoiler)
       .then((ok) => {
         // refused (offline, rate limit): give the text back unless they started a new one
         if (!ok && !composerFor(useUI.getState(), jid).draft) {
@@ -262,6 +267,7 @@ export function Composer({ chat }: { chat: Chat }) {
       {mentions.view}
       {quick.view}
       {bar}
+      {!recording && <LinkCardBar card={linkCard} />}
       {recording ? (
         <div className="wz-composer__row">
           <VoiceRecorder
@@ -365,6 +371,12 @@ export function Composer({ chat }: { chat: Chat }) {
                 icon: <Clock size={16} />,
                 onSelect: () => setScheduling(true),
               },
+              {
+                id: 'spoiler',
+                label: t('Send as a spoiler'),
+                icon: <EyeOff size={16} />,
+                onSelect: () => submit(true),
+              },
             ]}
           />
           {scheduling && (
@@ -432,7 +444,7 @@ export function Composer({ chat }: { chat: Chat }) {
           ) : (
             <IconButton
               label={editMsg ? t('Save edit') : t('Send')}
-              hint={editMsg ? 'Enter' : t('Enter · right-click to schedule')}
+              hint={editMsg ? 'Enter' : t('Enter · right-click to schedule or send as a spoiler')}
               onContextMenu={(e) => {
                 if (editMsg || !canSend) return;
                 e.preventDefault();
@@ -442,7 +454,7 @@ export function Composer({ chat }: { chat: Chat }) {
               className={`wz-composer__send${canSend ? ' wz-composer__send--ready' : ''}`}
               icon={editMsg ? <Check size={18} /> : <SendHorizontal size={18} />}
               disabled={!canSend}
-              onClick={submit}
+              onClick={() => submit()}
             />
           )}
         </div>

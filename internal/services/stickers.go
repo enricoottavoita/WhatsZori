@@ -96,8 +96,15 @@ func (s *Stickers) Add(data string) (domain.Sticker, error) {
 	return domain.Sticker{ID: name, URL: assets.StickersPrefix + name}, nil
 }
 
-// Remove deletes one of the user's own stickers.
+// Remove deletes one of the user's own stickers, or one from a pack.
 func (s *Stickers) Remove(id string) error {
+	if p, ok := s.packSticker(id); ok {
+		err := os.Remove(p)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
 	if !assets.ValidPluginID(id) || !strings.EqualFold(filepath.Ext(id), ".webp") {
 		return errNoSticker
 	}
@@ -119,10 +126,13 @@ func (s *Stickers) Send(jid, id string) (domain.Message, error) {
 		}
 		return s.c().Sender.ResendSticker(ctx, n, jid)
 	}
-	if !assets.ValidPluginID(id) || !strings.EqualFold(filepath.Ext(id), ".webp") {
+	file := filepath.Join(s.dir, id)
+	if p, ok := s.packSticker(id); ok {
+		file = p
+	} else if !assets.ValidPluginID(id) || !strings.EqualFold(filepath.Ext(id), ".webp") {
 		return domain.Message{}, errNoSticker
 	}
-	data, err := os.ReadFile(filepath.Join(s.dir, id))
+	data, err := os.ReadFile(file)
 	if err != nil {
 		return domain.Message{}, errNoSticker
 	}

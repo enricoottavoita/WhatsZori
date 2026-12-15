@@ -17,13 +17,12 @@ import (
 	_ "github.com/ncruces/go-sqlite3/vfs/adiantum"
 )
 
-// Encrypted databases. modernc's SQLite has no encryption, so an encrypted file is opened with
-// ncruces/go-sqlite3 and its "adiantum" VFS instead: every page on disk (the WAL too) is
-// encrypted with a 32-byte key, and without it the file is noise. Plain databases keep using
-// modernc as before. Both are the same SQLite, so migrations and queries don't change; ncruces
-// needs FTS5 registered by hand.
+// Encrypted databases: ncruces/go-sqlite3's "adiantum" VFS encrypts every page on disk (the WAL
+// too) with a 32-byte key; without it the file is noise. Plain files use the same driver with
+// its ordinary VFS (there used to be a second SQLite, modernc, for those: one is enough, and it
+// was an eighth of the binary). FTS5 is registered by hand.
 
-const encDriver = "sqlite3"
+const encDriver = Driver
 
 // KeyLen is the size of a database key.
 const KeyLen = 32

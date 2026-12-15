@@ -315,6 +315,17 @@ func (s *Messages) GetEditHistory(pk string) ([]domain.EditVersion, error) {
 func (s *Messages) SendText(jid, text, replyToPk string, mentions []string) (domain.Message, error) {
 	ctx, cancel := call()
 	defer cancel()
+	return s.sendText(ctx, jid, text, replyToPk, mentions)
+}
+
+// SendSpoiler is SendText behind a spoiler: the reader taps to see it.
+func (s *Messages) SendSpoiler(jid, text, replyToPk string, mentions []string) (domain.Message, error) {
+	ctx, cancel := call()
+	defer cancel()
+	return s.sendText(wa.WithSpoiler(ctx), jid, text, replyToPk, mentions)
+}
+
+func (s *Messages) sendText(ctx context.Context, jid, text, replyToPk string, mentions []string) (domain.Message, error) {
 	var reply int64
 	if replyToPk != "" {
 		var err error
@@ -395,6 +406,28 @@ func (s *Messages) SendPoll(jid, question string, options []string, multiple boo
 	ctx, cancel := call()
 	defer cancel()
 	return s.c().Sender.SendPoll(ctx, jid, question, options, multiple)
+}
+
+// EditEvent changes one of our events: everyone who has it sees the new details.
+func (s *Messages) EditEvent(pk string, e domain.EventDraft) error {
+	n, err := parsePK(pk)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := call()
+	defer cancel()
+	return s.c().Sender.EditEvent(ctx, n, &e)
+}
+
+// CancelEvent marks one of our events as canceled for everyone.
+func (s *Messages) CancelEvent(pk string) error {
+	n, err := parsePK(pk)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := call()
+	defer cancel()
+	return s.c().Sender.EditEvent(ctx, n, nil)
 }
 
 // SendEvent sends an event.
@@ -491,6 +524,15 @@ func (s *Messages) PickAttachments() ([]uploads.Item, error) {
 // SendAttachment sends a file from the preview. asFile sends a photo as a document, uncompressed
 // and with its name.
 func (s *Messages) SendAttachment(jid, token, caption string, asFile bool) (domain.Message, error) {
+	return s.sendAttachment(jid, token, caption, asFile, false)
+}
+
+// SendAttachmentSpoiler is SendAttachment behind a spoiler: blurred for the reader until tapped.
+func (s *Messages) SendAttachmentSpoiler(jid, token, caption string, asFile bool) (domain.Message, error) {
+	return s.sendAttachment(jid, token, caption, asFile, true)
+}
+
+func (s *Messages) sendAttachment(jid, token, caption string, asFile, spoiler bool) (domain.Message, error) {
 	if _, err := s.c().Mgr.Ready(); err != nil {
 		return domain.Message{}, err
 	}
@@ -504,6 +546,9 @@ func (s *Messages) SendAttachment(jid, token, caption string, asFile bool) (doma
 	// uploads can take a while on a slow line
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
+	if spoiler {
+		ctx = wa.WithSpoiler(ctx)
+	}
 	m, err := s.c().Sender.SendFile(ctx, jid, it.Name, data, strings.TrimSpace(caption), asFile)
 	if err != nil {
 		return domain.Message{}, err

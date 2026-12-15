@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   CheckCheck,
   CircleDashed,
+  EyeOff,
   History,
   LogOut,
   MoreVertical,
@@ -33,6 +34,7 @@ import { NewChatDialog } from '../new-chat/NewChatDialog';
 import { MessageHits } from '../search/MessageHits';
 import { ChatList } from './ChatList';
 import { FilterChips } from './FilterChips';
+import { openHiddenChats } from '../hidden/Hidden';
 import './ChatListPane.css';
 
 import { t } from '../../i18n';
@@ -51,6 +53,7 @@ export function ChatListPane({ rail = false }: { rail?: boolean }) {
   const filter: ChatFilter = section === 'chats' || section === 'all' ? chipFilter : section;
   const query = useChats((s) => s.query);
   const showArchived = useChats((s) => s.showArchived);
+  const showHidden = useChats((s) => s.showHidden);
   const { setQuery, setShowArchived } = useChats.getState();
   const nonce = useUI((s) => s.searchFocusNonce);
   const view = useUI((s) => s.view);
@@ -64,6 +67,13 @@ export function ChatListPane({ rail = false }: { rail?: boolean }) {
       label: t('Archived chats'),
       icon: <Archive />,
       onSelect: () => setShowArchived(true),
+    },
+    {
+      id: 'hidden',
+      label: t('Hidden chats'),
+      icon: <EyeOff />,
+      shortcut: 'Ctrl Shift H',
+      onSelect: () => void openHiddenChats(),
     },
     { id: 'read', label: t('Mark all as read'), icon: <CheckCheck />, onSelect: markAllRead },
     {
@@ -96,6 +106,15 @@ export function ChatListPane({ rail = false }: { rail?: boolean }) {
 
   const newsChat = useNewsChat();
   const list = useMemo(() => {
+    // the hidden chats on their own, as one plain list
+    if (showHidden)
+      return buildChatList(
+        Object.values(chats)
+          .filter((c) => c.hidden)
+          .map((c) => ({ ...c, archived: false })),
+        'all',
+        query,
+      );
     const all = Object.values(chats);
     // the WhatsZori contact sits among the chats (not channels or communities)
     const q = query.trim().toLowerCase();
@@ -107,9 +126,9 @@ export function ChatListPane({ rail = false }: { rail?: boolean }) {
     )
       all.push(newsChat);
     return buildChatList(all, filter, query);
-  }, [chats, filter, query, newsChat, section]);
+  }, [chats, filter, query, newsChat, section, showHidden]);
 
-  const searching = !showArchived && query.trim().length >= 2;
+  const searching = !showArchived && !showHidden && query.trim().length >= 2;
 
   useEffect(() => {
     if (nonce === 0) return;
@@ -124,14 +143,25 @@ export function ChatListPane({ rail = false }: { rail?: boolean }) {
 
   return (
     <div className={`wz-chat-pane${searching ? ' wz-chat-pane--searching' : ''}`}>
-      <header className="wz-chat-pane__header">
+      <header
+        className={`wz-chat-pane__header${showHidden ? ' wz-chat-pane__header--hidden' : ''}`}
+      >
         <IconButton
           label={t('Show the full chat list')}
           className="wz-chat-pane__expand"
           icon={<PanelLeftOpen size={20} />}
           onClick={() => useUI.getState().setSidebarCompact(false)}
         />
-        {showArchived ? (
+        {showHidden ? (
+          <>
+            <IconButton
+              label={t('Back to chats')}
+              icon={<ArrowLeft size={18} />}
+              onClick={() => useChats.getState().concealHidden()}
+            />
+            <h1 className="wz-chat-pane__title wz-chat-pane__title--fit">{t('Hidden chats')}</h1>
+          </>
+        ) : showArchived ? (
           <>
             <IconButton
               label={t('Back to chats')}
@@ -230,7 +260,7 @@ export function ChatListPane({ rail = false }: { rail?: boolean }) {
         />
       </header>
 
-      {!showArchived && <SectionTabs tabs={tabs} />}
+      {!showArchived && !showHidden && <SectionTabs tabs={tabs} />}
       <div className="wz-chat-pane__tools">
         <Input
           ref={searchRef}
@@ -267,14 +297,20 @@ export function ChatListPane({ rail = false }: { rail?: boolean }) {
             )
           }
         />
-        {!showArchived && section === 'chats' && <FilterChips />}
+        {!showArchived && !showHidden && section === 'chats' && <FilterChips />}
       </div>
 
-      {section === 'all' && !showArchived ? (
+      {section === 'all' && !showArchived && !showHidden ? (
         <UnifiedList query={query} />
       ) : (
         <>
-          <ChatList view={list} showArchived={showArchived} query={query} filter={filter} />
+          <ChatList
+            view={list}
+            showArchived={showArchived}
+            hidden={showHidden}
+            query={query}
+            filter={showHidden ? 'all' : filter}
+          />
           {searching && <MessageHits query={query} />}
         </>
       )}

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Check, LocateFixed, Plus, Search, X } from 'lucide-react';
-import { backend, type Contact, type JID } from '../../api';
+import { backend, type Contact, type JID, type Message } from '../../api';
+import { toastError } from '../../stores/toasts';
 import { parseCoords } from '../../lib/geo';
 import { useMessages } from '../../stores/messages';
 import { Avatar, Button, Dialog, Input, Spinner, Toggle } from '../../ui';
@@ -320,16 +321,32 @@ function PollDialog({ jid, onClose }: { jid: JID; onClose: () => void }) {
 const pad = (n: number) => String(n).padStart(2, '0');
 const dateValue = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
-function EventDialog({ jid, onClose }: { jid: JID; onClose: () => void }) {
+const timeValue = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+// a new event, or (edit) changes to one of ours, sent to everyone who got it
+export function EventDialog({
+  jid,
+  onClose,
+  edit,
+}: {
+  jid: JID;
+  onClose: () => void;
+  edit?: Message;
+}) {
+  const ev = edit?.event;
   const [now] = useState(() => new Date());
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [date, setDate] = useState(() => dateValue(new Date(now.getTime() + 86_400_000)));
-  const [from, setFrom] = useState('18:00');
-  const [to, setTo] = useState('');
-  const [place, setPlace] = useState('');
-  const [link, setLink] = useState('');
-  const { busy, go } = useSend(jid, onClose);
+  const [name, setName] = useState(ev?.name ?? '');
+  const [description, setDescription] = useState(ev?.description ?? '');
+  const [date, setDate] = useState(() =>
+    dateValue(ev?.start ? new Date(ev.start) : new Date(now.getTime() + 86_400_000)),
+  );
+  const [from, setFrom] = useState(ev?.start ? timeValue(new Date(ev.start)) : '18:00');
+  const [to, setTo] = useState(ev?.end ? timeValue(new Date(ev.end)) : '');
+  const [place, setPlace] = useState(ev?.place ?? '');
+  const [link, setLink] = useState(ev?.joinLink ?? '');
+  const { busy: sending, go } = useSend(jid, onClose);
+  const [saving, setSaving] = useState(false);
+  const busy = sending || saving;
 
   const at = (time: string) => {
     const [y, mo, d] = date.split('-').map(Number);
@@ -345,7 +362,7 @@ function EventDialog({ jid, onClose }: { jid: JID; onClose: () => void }) {
   return (
     <Dialog
       open
-      title={t('Create an event')}
+      title={edit ? t('Edit event') : t('Create an event')}
       onClose={onClose}
       width={460}
       footer={
@@ -356,20 +373,23 @@ function EventDialog({ jid, onClose }: { jid: JID; onClose: () => void }) {
           <Button
             variant="primary"
             disabled={!ok || busy}
-            onClick={() =>
-              void go(() =>
-                backend.messages.sendEvent(jid, {
-                  name,
-                  description,
-                  start,
-                  end,
-                  place,
-                  joinLink: link,
-                }),
-              )
-            }
+            onClick={() => {
+              const draft = { name, description, start, end, place, joinLink: link };
+              if (!edit) {
+                void go(() => backend.messages.sendEvent(jid, draft));
+                return;
+              }
+              setSaving(true);
+              backend.messages
+                .editEvent(edit.pk, draft)
+                .then(onClose)
+                .catch((err) => {
+                  toastError(err);
+                  setSaving(false);
+                });
+            }}
           >
-            {t('Send')}
+            {edit ? t('Save') : t('Send')}
           </Button>
         </>
       }

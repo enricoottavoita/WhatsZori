@@ -66,6 +66,7 @@ import { ExportDialog } from './ExportDialog';
 import { MembershipDialog } from './MembershipDialog';
 import { SharedMedia } from './SharedMedia';
 import { DisappearingSection } from './Disappearing';
+import { ChatSoundRow } from '../sounds/ChatSound';
 import {
   AddMembersDialog,
   canAddMembers,
@@ -761,6 +762,7 @@ function Panel({ chat, infoJid }: { chat: Chat; infoJid: JID | null }) {
                         onChange={(on) => void chats.setMuted(jid, on)}
                       />
                     </div>
+                    {!target.muted && <ChatSoundRow chat={target} />}
                   </Section>
                 )}
 

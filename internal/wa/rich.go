@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
@@ -177,4 +178,65 @@ func (s *Sender) SendEvent(ctx context.Context, chat string, e domain.EventDraft
 		MessageContextInfo: &waE2E.MessageContextInfo{MessageSecret: secret},
 	}
 	return s.send(ctx, cli, jid, chat, msg, &repo.MessageRow{Kind: repo.KindEvent, Body: "📅 " + e.Name}, nil)
+}
+
+// EditEvent sends a new version of one of our events: e with the new details, or nil to cancel it.
+// The change goes out sealed with the event's secret, the way WhatsApp edits events.
+func (s *Sender) EditEvent(ctx context.Context, pk int64, e *domain.EventDraft) error {
+	m, jid, err := s.own(ctx, pk)
+	if err != nil {
+		return err
+	}
+	if m.Kind != repo.KindEvent || m.IsDeleted || m.Raw == nil {
+		return errors.New("only events you created can be changed")
+	}
+	var cur waE2E.Message
+	if err := proto.Unmarshal(m.Raw, &cur); err != nil || cur.GetEventMessage() == nil {
+		return errors.New("this event can't be changed from here")
+	}
+	ev := proto.Clone(cur.GetEventMessage()).(*waE2E.EventMessage)
+	if e == nil {
+		ev.IsCanceled = proto.Bool(true)
+	} else {
+		e.Name = strings.TrimSpace(e.Name)
+		switch {
+		case e.Name == "":
+			return errors.New("the event needs a name")
+		case e.Start <= 0:
+			return errors.New("the event needs a start time")
+		case e.End != 0 && e.End < e.Start:
+			return errors.New("the event ends before it starts")
+		case utf8.RuneCountInString(e.Name) > 255 || utf8.RuneCountInString(e.Description) > 2048:
+			return ErrTooLong
+		}
+		ev.Name, ev.StartTime = proto.String(e.Name), proto.Int64(e.Start/1000)
+		ev.Description, ev.EndTime, ev.Location, ev.JoinLink = nil, nil, nil, nil
+		if d := strings.TrimSpace(e.Description); d != "" {
+			ev.Description = proto.String(d)
+		}
+		if e.End > 0 {
+			ev.EndTime = proto.Int64(e.End / 1000)
+		}
+		if p := strings.TrimSpace(e.Place); p != "" {
+			ev.Location = &waE2E.LocationMessage{Name: proto.String(p)}
+		}
+		if l := strings.TrimSpace(e.JoinLink); l != "" {
+			ev.JoinLink = proto.String(l)
+		}
+	}
+	cli, err := s.Ready()
+	if err != nil {
+		return err
+	}
+	wire, err := cli.BuildEventEdit(ctx, jid, m.MsgID, ev)
+	if err != nil {
+		if errors.Is(err, whatsmeow.ErrOriginalMessageSecretNotFound) {
+			return errors.New("this event was created before this computer was linked, change it on the phone")
+		}
+		return err
+	}
+	if _, err := cli.SendMessage(ctx, jid, wire, ""); err != nil {
+		return fmt.Errorf("change not sent: %s", sendErrorText(err))
+	}
+	return s.Local.ApplyLocalEventEdit(ctx, m.ChatJID, m.MsgID, ev, s.now().UnixMilli())
 }

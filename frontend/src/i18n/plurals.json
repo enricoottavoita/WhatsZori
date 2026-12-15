@@ -10,5 +10,7 @@
   "Edited, show {n} earlier version|Edited, show {n} earlier versions",
   "{n} site|{n} sites",
   "{n} scheduled message|{n} scheduled messages",
-  "{n} unread message|{n} unread messages"
+  "{n} unread message|{n} unread messages",
+  "{n} hidden chat|{n} hidden chats",
+  "{n} sticker|{n} stickers"
 ]

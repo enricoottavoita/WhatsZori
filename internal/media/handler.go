@@ -35,6 +35,18 @@ func (s *Store) Handler(prefix string) http.Handler {
 			return
 		}
 		safeHeaders(w)
+		if r.URL.Query().Get("part") == "sound" {
+			// an audio sticker's sound
+			ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+			part, err := s.EnsureSound(ctx, pk)
+			cancel()
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			s.serveLocal(w, r, part)
+			return
+		}
 		if r.URL.Query().Get("thumb") == "1" {
 			// no thumbnail means 404, not the full file: for a video that would be the whole mp4
 			if len(row.Thumbnail) == 0 {
@@ -42,6 +54,12 @@ func (s *Store) Handler(prefix string) http.Handler {
 				return
 			}
 			serveThumb(w, r, row, true)
+			return
+		}
+		// a photo cleared to free space shows its thumbnail until it's opened (?load=1)
+		if row.State == repo.MediaCleared && row.MediaType == "image" && len(row.Thumbnail) > 0 &&
+			r.URL.Query().Get("load") != "1" {
+			serveThumb(w, r, row, false)
 			return
 		}
 		if row.State != repo.MediaLocal || !s.exists(row.LocalPath) {
@@ -59,6 +77,12 @@ func (s *Store) Handler(prefix string) http.Handler {
 					return
 				}
 				http.NotFound(w, r)
+				return
+			}
+		}
+		if width := wantsSized(r, row); width > 0 {
+			if name, ctype, ok := s.sized(row.LocalPath, width); ok {
+				s.serveSized(w, r, name, ctype)
 				return
 			}
 		}

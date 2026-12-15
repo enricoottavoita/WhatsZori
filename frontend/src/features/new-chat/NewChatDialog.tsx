@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { MessageCirclePlus, Search } from 'lucide-react';
+import { MessageCirclePlus, Search, Users } from 'lucide-react';
+import { NewGroupDialog } from '../chat-info/GroupAdmin';
 import { backend, type Contact } from '../../api';
 import { phoneDigits } from '../../lib/phone';
 import { useChats } from '../../stores/chats';
@@ -17,15 +18,20 @@ function matches(c: Contact, q: string, digits: string): boolean {
 // "+" in the sidebar: pick a contact, or type a number to message someone not in the chat list.
 export function NewChatDialog() {
   const open = useUI((s) => s.newChatOpen);
-  const close = () => useUI.getState().setNewChatOpen(false);
+  const [group, setGroup] = useState(false);
+  const close = () => {
+    setGroup(false);
+    useUI.getState().setNewChatOpen(false);
+  };
+  if (open && group) return <NewGroupDialog onClose={close} />;
   return (
     <Dialog open={open} title={t('New chat')} onClose={close} width={400}>
-      {open && <Picker onDone={close} />}
+      {open && <Picker onDone={close} onGroup={() => setGroup(true)} />}
     </Dialog>
   );
 }
 
-function Picker({ onDone }: { onDone: () => void }) {
+function Picker({ onDone, onGroup }: { onDone: () => void; onGroup: () => void }) {
   const [query, setQuery] = useState('');
   const [contacts, setContacts] = useState<Contact[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -95,6 +101,18 @@ function Picker({ onDone }: { onDone: () => void }) {
         </p>
       )}
       <ul className="wz-newchat__list" aria-label={t('Contacts')}>
+        {!q && (
+          <li>
+            <button type="button" className="wz-newchat__row" onClick={onGroup}>
+              <span className="wz-newchat__icon">
+                <Users size={20} />
+              </span>
+              <span className="wz-newchat__text">
+                <span className="wz-newchat__name">{t('New group')}</span>
+              </span>
+            </button>
+          </li>
+        )}
         {number && !known && (
           <li>
             <button

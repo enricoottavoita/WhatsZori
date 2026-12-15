@@ -25,7 +25,7 @@ func TestPrepare(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !isWebP(out) {
+	if !IsWebP(out) {
 		t.Fatal("not a webp")
 	}
 	img, _, err := image.Decode(bytes.NewReader(out))

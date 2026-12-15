@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"go.mau.fi/whatsmeow"
+	waBinary "go.mau.fi/whatsmeow/binary"
 	"go.mau.fi/whatsmeow/types"
 )
 
@@ -12,6 +13,9 @@ import (
 
 // GroupAdmin is what an admin can do to a group.
 type GroupAdmin interface {
+	// CreateGroup makes a new group with us as its owner; adminsShare: only admins may share recent
+	// messages with people they add (else every member may)
+	CreateGroup(ctx context.Context, name string, members []types.JID, adminsShare bool) (*types.GroupInfo, error)
 	// ChangeParticipants adds, removes, promotes or demotes; each member comes back with its own
 	// result (Error != 0 when that one didn't go through)
 	ChangeParticipants(ctx context.Context, group types.JID, members []types.JID, action whatsmeow.ParticipantChange) ([]types.GroupParticipant, error)
@@ -28,6 +32,9 @@ type GroupAdmin interface {
 	SetGroupJoinApproval(ctx context.Context, group types.JID, on bool) error
 	// only admins add members
 	SetGroupAdminsAdd(ctx context.Context, group types.JID, on bool) error
+	// only admins share recent messages with people they add; known is false when WhatsApp didn't say
+	GroupAdminsShareHistory(ctx context.Context, group types.JID) (on, known bool)
+	SetGroupAdminsShareHistory(ctx context.Context, group types.JID, on bool) error
 	GroupJoinRequests(ctx context.Context, group types.JID) ([]types.GroupParticipantRequest, error)
 	AnswerJoinRequests(ctx context.Context, group types.JID, who []types.JID, approve bool) ([]types.GroupParticipant, error)
 }
@@ -35,6 +42,44 @@ type GroupAdmin interface {
 // Calls is what WhatsZori can do about a call: it can't answer one, only decline it.
 type Calls interface {
 	RejectCall(ctx context.Context, from types.JID, callID string) error
+}
+
+func (m *Meow) CreateGroup(ctx context.Context, name string, members []types.JID, adminsShare bool) (*types.GroupInfo, error) {
+	req := whatsmeow.ReqCreateGroup{Name: name, Participants: members}
+	if adminsShare {
+		req.MemberShareGroupHistoryMode = types.GroupMemberShareGroupHistoryModeAdmin
+	}
+	return m.Cli.CreateGroup(ctx, req)
+}
+
+// whatsmeow reads and sets the other admin settings but not this one: the same group query and
+// set, by hand
+const shareHistoryTag = "member_share_group_history_mode"
+
+func (m *Meow) GroupAdminsShareHistory(ctx context.Context, group types.JID) (bool, bool) {
+	res, err := m.Cli.DangerousInternals().SendGroupIQ(ctx, "get", group, waBinary.Node{Tag: "query", Attrs: waBinary.Attrs{"request": "interactive"}})
+	if err != nil {
+		return false, false
+	}
+	g, ok := res.GetOptionalChildByTag("group")
+	if !ok {
+		return false, false
+	}
+	mode, ok := g.GetOptionalChildByTag(shareHistoryTag)
+	if !ok {
+		return false, false
+	}
+	v, _ := mode.Content.([]byte)
+	return string(v) == string(types.GroupMemberShareGroupHistoryModeAdmin), len(v) > 0
+}
+
+func (m *Meow) SetGroupAdminsShareHistory(ctx context.Context, group types.JID, on bool) error {
+	mode := types.GroupMemberShareGroupHistoryModeAllMember
+	if on {
+		mode = types.GroupMemberShareGroupHistoryModeAdmin
+	}
+	_, err := m.Cli.DangerousInternals().SendGroupIQ(ctx, "set", group, waBinary.Node{Tag: shareHistoryTag, Content: []byte(mode)})
+	return err
 }
 
 func (m *Meow) ChangeParticipants(ctx context.Context, group types.JID, members []types.JID, action whatsmeow.ParticipantChange) ([]types.GroupParticipant, error) {

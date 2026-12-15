@@ -18,11 +18,14 @@ import { loadPlugins } from '../plugin-core/loader';
 import { useUserThemes } from '../themes/user-themes';
 import { useAppearance } from './useAppearance';
 import { chosenLanguage, rememberLanguage } from '../i18n';
+import { startResume } from '../stores/resume';
 
 // long enough that a plugin or theme that breaks the UI on load has had its chance to
 const BOOT_OK_AFTER = 4000;
 
-export function AppProviders({ children }: { children: ReactNode }) {
+// lite: a chat window. It shares the stores' events but leaves the app-wide jobs (update checks,
+// the badge, plugins, the boot check) to the main window.
+export function AppProviders({ children, lite = false }: { children: ReactNode; lite?: boolean }) {
   const settings = useSettings((s) => s.settings);
   const system = useSettings((s) => s.system);
   const loaded = useSettings((s) => s.loaded);
@@ -35,13 +38,18 @@ export function AppProviders({ children }: { children: ReactNode }) {
       bindBackendEvents(backend),
       backend.on('wz:systheme:changed', (p) => useSettings.getState().setSystem(p)),
       backend.on('wz:theme:changed', (c) => useUserThemes.getState().fileChanged(c)),
-      registerAppCommands(),
-      startUpdateChecks(),
-      startNews(),
-      startAccounts(),
-      startCalls(),
       startBlocked(),
       startStatusRings(),
+      ...(lite
+        ? []
+        : [
+            registerAppCommands(),
+            startUpdateChecks(),
+            startNews(),
+            startAccounts(),
+            startCalls(),
+            startResume(),
+          ]),
     ];
     void useSettings
       .getState()
@@ -58,40 +66,43 @@ export function AppProviders({ children }: { children: ReactNode }) {
       });
     void useConnection.getState().init();
     void useUserThemes.getState().load();
-    const bootTimer = window.setTimeout(
-      () => void backend.system.bootOK().catch(() => {}),
-      BOOT_OK_AFTER,
-    );
+    const bootTimer = lite
+      ? 0
+      : window.setTimeout(() => void backend.system.bootOK().catch(() => {}), BOOT_OK_AFTER);
     return () => {
       offs.forEach((off) => off());
       window.clearTimeout(bootTimer);
     };
+    // lite never changes for a page
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useAppearance();
 
   // the tray icon and taskbar badge count chats like the rail badge: unread, not muted or archived
   const unreadChats = useChats(
-    (s) => Object.values(s.chats).filter((c) => c.unread > 0 && !c.muted && !c.archived).length,
+    (s) =>
+      Object.values(s.chats).filter((c) => c.unread > 0 && !c.muted && !c.archived && !c.hidden)
+        .length,
   );
   // and the other accounts' too
   const otherUnread = useOtherUnread();
   useEffect(() => {
-    if (backend.kind !== 'wails') return;
+    if (backend.kind !== 'wails' || lite) return;
     const mine = authState === 'logged-in' ? unreadChats : 0;
     void backend.window.setUnread(mine + otherUnread).catch(() => {});
-  }, [unreadChats, authState, otherUnread]);
+  }, [unreadChats, authState, otherUnread, lite]);
 
   // tell the native window once the page has its real colors, so the title bar and the
   // background behind the webview match (and the next start opens in the right colors)
   useEffect(() => {
-    if (!loaded || backend.kind !== 'wails') return;
+    if (!loaded || backend.kind !== 'wails' || lite) return;
     const id = requestAnimationFrame(() => {
       const { dark, background } = nativeTheme();
       void backend.window.setTheme(dark, background).catch(() => {});
     });
     return () => cancelAnimationFrame(id);
-  }, [loaded, settings, system, userThemes]);
+  }, [loaded, settings, system, userThemes, lite]);
 
   // links inside a webview would otherwise open in a second webview window
   useEffect(() => {
@@ -121,14 +132,15 @@ export function AppProviders({ children }: { children: ReactNode }) {
     void useProfile.getState().load();
     void useBlocked.getState().load();
     void useStatusRings.getState().load();
+    if (lite) return;
     void useCalls.getState().refreshMissed();
     if (isDemo) devControls?.setDemo(true);
     return () => devControls?.setDemo(false);
-  }, [authState]);
+  }, [authState, lite]);
 
   useEffect(() => {
     // safe mode is exactly for "a plugin broke startup", so plugins stay off
-    if (!loaded || safeMode) return;
+    if (!loaded || safeMode || lite) return;
     if (isDemo) return registerDemoPlugins();
     let stop: (() => void) | undefined;
     let cancelled = false;
@@ -140,7 +152,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
       cancelled = true;
       stop?.();
     };
-  }, [loaded, safeMode]);
+  }, [loaded, safeMode, lite]);
 
   return <>{children}</>;
 }

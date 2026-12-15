@@ -793,3 +793,73 @@ button.wz-bubble__edited:hover {
     animation: none;
   }
 }
+
+/* a photo cleared in Settings → Storage: its preview, and this, until it's opened */
+.wz-media__cleared {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.45);
+  color: #fff;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+/* spoilers: blurred until clicked */
+.wz-bubble__content--spoiler {
+  position: relative;
+  cursor: pointer;
+}
+
+.wz-bubble__content--spoiler > :where(:not(.wz-spoiler__cover, .wz-quote, .wz-bubble__forwarded)) {
+  filter: blur(7px);
+  user-select: none;
+  pointer-events: none;
+}
+
+.wz-bubble__content--spoiler .wz-media {
+  filter: blur(18px) saturate(0.8);
+}
+
+.wz-spoiler__cover {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: var(--wz-radius-full);
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wz-bubble__content--revealed > * {
+  animation: wz-spoiler-reveal 0.3s ease;
+}
+
+@keyframes wz-spoiler-reveal {
+  from {
+    filter: blur(7px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wz-bubble__content--revealed > * {
+    animation: none;
+  }
+}

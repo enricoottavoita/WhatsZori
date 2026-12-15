@@ -9,6 +9,7 @@ import {
   Chats,
   Contacts,
   Export,
+  Hidden,
   Marketplace,
   Media,
   Messages,
@@ -18,8 +19,11 @@ import {
   Privacy,
   Profile,
   Settings,
+  Sounds,
+  Startup,
   Status,
   Stickers,
+  Storage,
   System,
   SystemTheme,
   Themes,
@@ -75,6 +79,11 @@ import type {
   FeedChat,
   VoiceState,
   AddResult,
+  CreatedGroup,
+  StickerPack,
+  LinkPreview,
+  StorageKind,
+  StorageUsage,
   Call,
   GroupSettingKey,
   JoinRequest,
@@ -84,6 +93,9 @@ import type {
   CommunityGroup,
   ScheduledMessage,
   EventDraft,
+  SoundInfo,
+  SoundLibrary,
+  StartupState,
 } from '../types';
 
 const SETTINGS_KEY = 'app';
@@ -111,6 +123,16 @@ const chatInfo = (i: Go.ChatInfo): ChatInfo =>
 
 // Everything comes from Go now. The mock is only used once, to take over the settings a browser
 // session left in localStorage on the very first desktop start.
+// a Blob as base64, for Go
+function blobB64(b: Blob): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(',')[1] ?? '');
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(b);
+  });
+}
+
 export class WailsBackend implements Backend {
   readonly kind = 'wails' as const;
 
@@ -146,6 +168,13 @@ export class WailsBackend implements Backend {
     followChannel: async (link: string): Promise<Chat> => as<Chat>(await Chats.FollowChannel(link)),
     unfollowChannel: (jid: JID) => Chats.UnfollowChannel(jid),
     removeMember: (group: JID, member: JID) => Chats.RemoveMember(group, member),
+    createGroup: async (
+      name: string,
+      members: JID[],
+      photo: string,
+      adminsShare: boolean,
+    ): Promise<CreatedGroup> =>
+      as<CreatedGroup>(await Chats.CreateGroup(name, members, photo, adminsShare)),
     addMembers: async (group: JID, members: JID[]): Promise<AddResult[]> =>
       as<AddResult[]>((await Chats.AddMembers(group, members)) ?? []),
     setAdmin: (group: JID, member: JID, admin: boolean) => Chats.SetAdmin(group, member, admin),
@@ -204,6 +233,23 @@ export class WailsBackend implements Backend {
       mentions?: JID[],
     ): Promise<Message> =>
       message(await Messages.SendText(jid, text, replyToPk ?? '', mentions ?? [])),
+    sendSpoiler: async (
+      jid: JID,
+      text: string,
+      replyToPk?: MessagePK,
+      mentions?: JID[],
+    ): Promise<Message> =>
+      message(await Messages.SendSpoiler(jid, text, replyToPk ?? '', mentions ?? [])),
+    linkPreview: async (url: string): Promise<LinkPreview> =>
+      as<LinkPreview>(await Messages.LinkPreview(url)),
+    sendTextLink: async (
+      jid: JID,
+      text: string,
+      replyToPk: MessagePK | undefined,
+      mentions: JID[] | undefined,
+      link: string,
+    ): Promise<Message> =>
+      message(await Messages.SendTextLink(jid, text, replyToPk ?? '', mentions ?? [], link)),
     edit: (pk: MessagePK, text: string) => Messages.Edit(pk, text),
     revoke: (pk: MessagePK) => Messages.Revoke(pk),
     forward: (pks: MessagePK[], jids: JID[]): Promise<number> => Messages.Forward(pks, jids),
@@ -241,6 +287,8 @@ export class WailsBackend implements Backend {
     sendScheduledNow: (id: string) => Messages.SendScheduledNow(id),
     sendEvent: async (jid: JID, event: EventDraft): Promise<Message> =>
       message(await Messages.SendEvent(jid, event)),
+    editEvent: (pk: MessagePK, event: EventDraft) => Messages.EditEvent(pk, event),
+    cancelEvent: (pk: MessagePK) => Messages.CancelEvent(pk),
     played: (pk: MessagePK) => Messages.Played(pk),
     changes: async (
       kind: ChangeKind,
@@ -302,7 +350,13 @@ export class WailsBackend implements Backend {
       token: string,
       caption: string,
       asFile: boolean,
-    ): Promise<Message> => message(await Messages.SendAttachment(jid, token, caption, asFile)),
+      spoiler = false,
+    ): Promise<Message> =>
+      message(
+        await (spoiler
+          ? Messages.SendAttachmentSpoiler(jid, token, caption, asFile)
+          : Messages.SendAttachment(jid, token, caption, asFile)),
+      ),
     dropAttachment: (token: string): Promise<void> => Messages.DropAttachment(token),
   };
 
@@ -325,17 +379,18 @@ export class WailsBackend implements Backend {
   stickers = {
     mine: async (): Promise<Sticker[]> => (await Stickers.Mine()) ?? [],
     recent: async (): Promise<Sticker[]> => (await Stickers.Recent()) ?? [],
-    add: async (picture: Blob): Promise<Sticker> => {
-      const b64 = await new Promise<string>((resolve, reject) => {
-        const r = new FileReader();
-        r.onload = () => resolve(String(r.result).split(',')[1] ?? '');
-        r.onerror = () => reject(r.error);
-        r.readAsDataURL(picture);
-      });
-      return Stickers.Add(b64);
-    },
+    add: async (picture: Blob): Promise<Sticker> => Stickers.Add(await blobB64(picture)),
     remove: (id: string) => Stickers.Remove(id),
     send: async (jid: JID, id: string): Promise<Message> => message(await Stickers.Send(jid, id)),
+    packs: async (): Promise<StickerPack[]> => as<StickerPack[]>((await Stickers.Packs()) ?? []),
+    createPack: async (name: string): Promise<StickerPack> =>
+      as<StickerPack>(await Stickers.CreatePack(name)),
+    renamePack: (id: string, name: string) => Stickers.RenamePack(id, name),
+    removePack: (id: string) => Stickers.RemovePack(id),
+    addTo: async (picture: Blob, pack: string): Promise<Sticker> =>
+      Stickers.AddTo(await blobB64(picture), pack),
+    saveSharedPack: async (pk: MessagePK): Promise<StickerPack> =>
+      as<StickerPack>(await Stickers.SaveSharedPack(pk)),
   };
 
   plugins = {
@@ -398,8 +453,11 @@ export class WailsBackend implements Backend {
   };
 
   media = {
-    url: (pk: MessagePK, thumb = false) =>
-      `/wz-media/${encodeURIComponent(pk)}${thumb ? '?thumb=1' : ''}`,
+    url: (pk: MessagePK, thumb = false, load = false) =>
+      `/wz-media/${encodeURIComponent(pk)}${thumb ? '?thumb=1' : load ? '?load=1' : ''}`,
+    sized: (pk: MessagePK, width: number) =>
+      `/wz-media/${encodeURIComponent(pk)}?w=${Math.max(1, Math.round(width))}`,
+    soundUrl: (pk: MessagePK) => `/wz-media/${encodeURIComponent(pk)}?part=sound`,
     avatarUrl: (jid: JID, full = false) =>
       `/wz-avatar/${encodeURIComponent(jid)}${full ? '?full=1' : ''}`,
     canAttach: true,
@@ -427,6 +485,44 @@ export class WailsBackend implements Backend {
     seen: () => Calls.Seen(),
     missed: () => Calls.Missed(),
     clear: () => Calls.Clear(),
+  };
+
+  storage = {
+    usage: async (): Promise<StorageUsage> => as<StorageUsage>(await Storage.Usage()),
+    clear: (jid: JID, olderThanDays: number, kinds: StorageKind[]) =>
+      Storage.Clear(jid, olderThanDays, kinds),
+  };
+
+  sounds = {
+    list: async (): Promise<SoundLibrary> => {
+      const l = await Sounds.List();
+      return {
+        sounds: (l.sounds ?? []) as SoundInfo[],
+        stickers: (l.stickers ?? {}) as Record<string, string>,
+      };
+    },
+    add: async (name: string, wav: Blob): Promise<SoundInfo> =>
+      as<SoundInfo>(await Sounds.Add(name, await blobB64(wav))),
+    rename: (id: string, name: string) => Sounds.Rename(id, name),
+    remove: (id: string) => Sounds.Remove(id),
+    preview: (id: string) => Sounds.Preview(id),
+    url: (id: string) => `/wz-sound/${encodeURIComponent(id)}`,
+    setStickerSound: (key: string, id: string) => Sounds.SetStickerSound(key, id),
+    setChatSound: (jid: JID, id: string) => Sounds.SetChatSound(jid, id),
+  };
+
+  startup = {
+    get: async (): Promise<StartupState> => as<StartupState>(await Startup.Get()),
+    setAutostart: (on: boolean, tray: boolean) => Startup.SetAutostart(on, tray),
+    createShortcut: () => Startup.CreateShortcut(),
+  };
+
+  hidden = {
+    hasPassword: () => Hidden.HasPassword(),
+    setPassword: (old: string, password: string) => Hidden.SetPassword(old, password),
+    check: (password: string) => Hidden.Check(password),
+    setHidden: (jid: JID, hidden: boolean) => Hidden.SetHidden(jid, hidden),
+    turnOff: (password: string) => Hidden.TurnOff(password),
   };
 
   voice = {
@@ -526,6 +622,7 @@ export class WailsBackend implements Backend {
   window = {
     setTheme: (dark: boolean, background: string) => Window.SetTheme(dark, background),
     setUnread: (count: number) => Window.SetUnread(count),
+    openChat: (jid: JID, name: string) => Window.OpenChat(jid, name),
   };
 
   on<E extends BackendEventName>(event: E, handler: (payload: BackendEvents[E]) => void) {

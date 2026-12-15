@@ -216,3 +216,26 @@ func TestSearchFoldsYo(t *testing.T) {
 		t.Fatalf("ё/е: %d hits", len(hits))
 	}
 }
+
+func TestHiddenChatsStayOutOfSearch(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	insert(t, db, "a@s.whatsapp.net", "1", 1, "secret plans")
+	insert(t, db, "b@s.whatsapp.net", "2", 2, "plans for lunch")
+	if err := repo.SetHidden(ctx, db, "a@s.whatsapp.net", true); err != nil {
+		t.Fatal(err)
+	}
+	v := repo.View{Me: "me@s.whatsapp.net"}
+	all, _ := v.Search(ctx, db, "plans", "", 10)
+	inside, _ := v.Search(ctx, db, "plans", "a@s.whatsapp.net", 10)
+	if len(all) != 1 || all[0].ChatJID != "b@s.whatsapp.net" || len(inside) != 1 {
+		t.Errorf("all=%+v inside=%d", all, len(inside))
+	}
+	c, _ := repo.GetChat(ctx, db, "a@s.whatsapp.net")
+	if dto, _ := v.Chat(ctx, db, c); !dto.Hidden {
+		t.Error("the chat doesn't say it's hidden")
+	}
+	if h, _ := repo.HiddenChats(ctx, db); !h["a@s.whatsapp.net"] || len(h) != 1 {
+		t.Errorf("hidden = %v", h)
+	}
+}

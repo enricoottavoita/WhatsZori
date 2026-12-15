@@ -13,6 +13,7 @@ import {
   MessageSquareText,
   ArchiveRestore,
   Captions,
+  HardDrive,
 } from 'lucide-react';
 import type { SettingsSection } from '../../../stores/ui';
 import { AboutSection } from './AboutSection';
@@ -28,6 +29,7 @@ import { QuickRepliesSection } from './QuickRepliesSection';
 import { BackupSection } from './BackupSection';
 import { VoiceSection } from '../../voice/VoiceSetup';
 import { AccountsSection } from '../../accounts/Accounts';
+import { StorageSection } from './StorageSection';
 
 import { t } from '../../../i18n';
 export interface SectionInfo {
@@ -65,7 +67,7 @@ export const SECTIONS: SectionInfo[] = [
   {
     id: 'notifications',
     label: t('Notifications'),
-    hint: t('Desktop notifications, preview, sound'),
+    hint: t('Notifications, sounds, startup'),
     icon: <Bell size={18} />,
   },
   {
@@ -85,6 +87,12 @@ export const SECTIONS: SectionInfo[] = [
     label: t('Voice to text'),
     hint: t('Voice notes as text, on this computer'),
     icon: <Captions size={18} />,
+  },
+  {
+    id: 'storage',
+    label: t('Storage'),
+    hint: t('Space on this computer, clearing files'),
+    icon: <HardDrive size={18} />,
   },
   {
     id: 'backup',
@@ -122,6 +130,8 @@ export function SectionBody({ section }: { section: SettingsSection }) {
       return <VoiceSection />;
     case 'backup':
       return <BackupSection />;
+    case 'storage':
+      return <StorageSection />;
     case 'quick-replies':
       return <QuickRepliesSection />;
     case 'notifications':

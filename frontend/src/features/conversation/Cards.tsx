@@ -1,13 +1,27 @@
-import { useState } from 'react';
-import { CalendarClock, Copy, MapPin, MessageCircle, Video } from 'lucide-react';
-import type { ContactCard as Card, Message } from '../../api';
+import { useEffect, useState } from 'react';
+import {
+  CalendarClock,
+  CalendarX,
+  Check,
+  Copy,
+  MapPin,
+  MessageCircle,
+  Pencil,
+  Plus,
+  Sticker,
+  Video,
+} from 'lucide-react';
+import { useStickerPacks } from '../../stores/stickerPacks';
+import { Button, Dialog, Spinner } from '../../ui';
+import { backend, type ContactCard as Card, type Message } from '../../api';
+import { EventDialog } from '../composer/SendDialogs';
 import { formatTime, initials, nameHue } from '../../lib/format';
 import { useChats } from '../../stores/chats';
-import { useToasts } from '../../stores/toasts';
+import { toastError, useToasts } from '../../stores/toasts';
 import './Cards.css';
 
-import { t } from '../../i18n';
-// Shared contacts (vCards) and events, as cards in the bubble.
+import { plural, t } from '../../i18n';
+// Shared contacts (vCards), events and sticker packs, as cards in the bubble.
 
 async function copy(text: string, what: string) {
   try {
@@ -113,6 +127,11 @@ export function EventCard({ m }: { m: Message }) {
       ? ` – ${formatTime(ev.end)}`
       : ` – ${DAY_LONG.format(new Date(ev.end))}, ${formatTime(ev.end)}`;
   }
+  const [editing, setEditing] = useState(false);
+  const [canceling, setCanceling] = useState(false);
+  const [busy, setBusy] = useState(false);
+  // our own events can be changed or called off (scheduled calls are the phone's)
+  const mine = m.fromMe && !ev.canceled && !ev.call && !m.deleted;
   const mapUrl =
     ev.lat || ev.lon
       ? `https://www.openstreetmap.org/?mlat=${ev.lat}&mlon=${ev.lon}#map=16/${ev.lat}/${ev.lon}`
@@ -166,6 +185,98 @@ export function EventCard({ m }: { m: Message }) {
           {ev.description}
         </p>
       )}
+      {mine && !past && (
+        <div className="wz-event__actions">
+          <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
+            <Pencil size={14} /> {t('Edit')}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => setCanceling(true)}>
+            <CalendarX size={14} /> {t('Cancel event')}
+          </Button>
+        </div>
+      )}
+      {editing && <EventDialog jid={m.chatJid} edit={m} onClose={() => setEditing(false)} />}
+      <Dialog
+        open={canceling}
+        title={t('Cancel this event?')}
+        onClose={() => setCanceling(false)}
+        footer={
+          <>
+            <Button onClick={() => setCanceling(false)}>{t('Keep it')}</Button>
+            <Button
+              variant="danger"
+              disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                backend.messages
+                  .cancelEvent(m.pk)
+                  .then(() => setCanceling(false))
+                  .catch((err) => toastError(err))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              {busy ? <Spinner size={14} /> : t('Cancel event')}
+            </Button>
+          </>
+        }
+      >
+        <p className="wz-dialog-text">
+          {t('Everyone in the chat will see that “{0}” is canceled.', { 0: ev.name || t('Event') })}
+        </p>
+      </Dialog>
+    </div>
+  );
+}
+
+// a sticker pack someone shared: save it whole, then it's a tab in the sticker picker
+export function StickerPackCard({ m }: { m: Message }) {
+  const info = m.stickerPack!;
+  const packs = useStickerPacks((s) => s.packs);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!useStickerPacks.getState().packs) void useStickerPacks.getState().load();
+  }, []);
+  const saved = !!packs?.some((p) => p.id === info.folder);
+  const save = async () => {
+    setBusy(true);
+    const p = await useStickerPacks.getState().saveShared(m.pk);
+    setBusy(false);
+    if (p)
+      useToasts
+        .getState()
+        .push({ kind: 'info', text: t('“{0}” is in your stickers', { 0: p.name }) });
+  };
+  return (
+    <div className="wz-packcard">
+      <span className="wz-packcard__icon" aria-hidden="true">
+        <Sticker size={26} />
+      </span>
+      <span className="wz-packcard__text">
+        <span className="wz-packcard__name">{info.name || t('Sticker pack')}</span>
+        <span className="wz-packcard__meta">
+          {[info.publisher, plural(info.count, '{n} sticker', '{n} stickers')]
+            .filter(Boolean)
+            .join(' · ')}
+        </span>
+      </span>
+      <button
+        type="button"
+        className="wz-packcard__btn"
+        disabled={busy || saved}
+        onClick={() => void save()}
+      >
+        {saved ? (
+          <>
+            <Check size={14} /> {t('Saved')}
+          </>
+        ) : busy ? (
+          <Spinner size={14} />
+        ) : (
+          <>
+            <Plus size={14} /> {t('Save pack')}
+          </>
+        )}
+      </button>
     </div>
   );
 }

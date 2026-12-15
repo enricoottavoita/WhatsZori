@@ -30,6 +30,8 @@ func (v View) Changes(ctx context.Context, q DBTX, kind string, beforeAt, before
 	default:
 		return domain.ChangePage{}, fmt.Errorf("unknown change kind %q", kind)
 	}
+	// hidden chats stay out of the list
+	where += ` AND chat_jid NOT IN (SELECT jid FROM chats WHERE hidden = 1)`
 	args := []any{}
 	if beforeAt > 0 {
 		where += ` AND (` + changeAt + ` < ? OR (` + changeAt + ` = ? AND pk < ?))`

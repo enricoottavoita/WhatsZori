@@ -12,6 +12,7 @@ import (
 	"github.com/whatszori/WhatsZori/internal/events"
 	"github.com/whatszori/WhatsZori/internal/notify"
 	"github.com/whatszori/WhatsZori/internal/redact"
+	"github.com/whatszori/WhatsZori/internal/sounds"
 	"github.com/whatszori/WhatsZori/internal/store/repo"
 )
 
@@ -20,6 +21,8 @@ type notifySettings struct {
 	Enabled *bool `json:"enabled"`
 	Preview *bool `json:"preview"`
 	Sound   *bool `json:"sound"`
+	// which sound: an id from package sounds; empty or "system" is the system's
+	SoundID string `json:"soundId"`
 	// auto, system or whatszori
 	Style string `json:"style"`
 }
@@ -32,7 +35,7 @@ func (c *Core) notifySettings() notify.Settings {
 	on := func(b *bool) bool { return b == nil || *b }
 	n := s.Notifications
 	preview := on(n.Preview) && (c.hidden == nil || !c.hidden())
-	return notify.Settings{Enabled: on(n.Enabled), Preview: preview, Sound: on(n.Sound)}
+	return notify.Settings{Enabled: on(n.Enabled), Preview: preview, Sound: on(n.Sound), SoundID: n.SoundID}
 }
 
 // CustomToasts reports whether notifications should be WhatsZori's own window rather than the
@@ -81,7 +84,13 @@ func (c *Core) isFocused() bool {
 
 func (c *Core) newNotifyCenter() *notify.Center {
 	return notify.New(notify.Options{
-		Send:     func(t notify.Toast) error { return c.currentDesktop().Show(t) },
+		Send: func(t notify.Toast) error {
+			// a sound of WhatsZori's plays here; the notification itself then stays quiet
+			if !t.Silent && sounds.Play(t.Sound) {
+				t.Silent = true
+			}
+			return c.currentDesktop().Show(t)
+		},
 		Withdraw: func(chat string) { c.currentDesktop().Withdraw(chat) },
 		Settings: c.notifySettings,
 		Focused:  c.isFocused,

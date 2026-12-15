@@ -53,6 +53,8 @@ const EnvNoConnect = "WHATSZORI_NO_CONNECT"
 type Flags struct {
 	SafeMode  bool
 	NoConnect bool
+	// started with the system into the tray: no window until it's opened
+	Tray bool
 }
 
 type Config struct {
@@ -109,6 +111,8 @@ func ParseFlags(args []string) Flags {
 		switch a {
 		case "--safe-mode", "-safe-mode":
 			f.SafeMode = true
+		case "--tray", "-tray":
+			f.Tray = true
 		}
 	}
 	return f

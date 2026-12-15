@@ -334,3 +334,28 @@ func TestSendVoice(t *testing.T) {
 		t.Error("junk recording accepted")
 	}
 }
+
+func TestSendTextWithLinkCard(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	card := &wa.LinkCard{Matched: "example.com/x", URL: "https://example.com/x", Title: "Example", Description: "A page", Thumb: []byte{0xff, 0xd8, 1}}
+	m, err := e.s.SendTextLink(ctx, alice.String(), "look: example.com/x", 0, nil, card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	et := e.cli.sent[0].msg.GetExtendedTextMessage()
+	if et.GetMatchedText() != "example.com/x" || et.GetTitle() != "Example" || et.GetDescription() != "A page" || len(et.GetJPEGThumbnail()) != 3 {
+		t.Fatalf("sent %+v", et)
+	}
+	// our own bubble shows the card too, read back from what was stored
+	if m.Link == nil || m.Link.Title != "Example" || m.Link.URL != "https://example.com/x" || m.Link.Image == "" {
+		t.Errorf("returned link %+v", m.Link)
+	}
+	// a card for a link that isn't in the text is dropped
+	if _, err := e.s.SendTextLink(ctx, alice.String(), "no link here", 0, nil, card); err != nil {
+		t.Fatal(err)
+	}
+	if e.cli.sent[1].msg.GetExtendedTextMessage() != nil {
+		t.Error("sent a card without its link")
+	}
+}

@@ -112,3 +112,38 @@ func TestEncryptionKey(t *testing.T) {
 		t.Fatal("a key after decryption")
 	}
 }
+
+func TestHiddenPassword(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "security.json")
+	g, _ := Open(path)
+	if g.HiddenEnabled() || g.CheckHidden("x") != ErrNotEnabled {
+		t.Fatal("a hidden password before one was set")
+	}
+	if err := g.SetHiddenPassword("", "hide"); err != nil {
+		t.Fatal(err)
+	}
+	// it's not the app lock
+	if g.State().Enabled || g.Locked() {
+		t.Fatal("the hidden password turned the lock on")
+	}
+	if g.CheckHidden("nope") != ErrWrongPassword || g.CheckHidden("hide") != nil {
+		t.Fatal("check")
+	}
+	if g.SetHiddenPassword("nope", "other") != ErrWrongPassword {
+		t.Fatal("changed with the wrong old password")
+	}
+	// the app lock coming and going leaves it alone
+	if err := g.SetPassword("", "lock"); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Disable("lock"); err != nil {
+		t.Fatal(err)
+	}
+	g2, _ := Open(path)
+	if g2.Locked() || g2.CheckHidden("hide") != nil {
+		t.Fatal("lost after the lock was turned off, or locked on start")
+	}
+	if err := g2.DisableHidden("hide"); err != nil || g2.HiddenEnabled() {
+		t.Fatal("not removed")
+	}
+}

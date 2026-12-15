@@ -104,6 +104,24 @@ type MediaRow struct {
 	Thumbnail     []byte
 	LocalPath     string
 	State         string
+	// an audio sticker's sound: a second file with its own keys
+	SoundMime       string
+	SoundDirectPath string
+	SoundMediaKey   []byte
+	SoundSHA256     []byte
+	SoundEncSHA256  []byte
+	SoundSeconds    int
+	SoundLocalPath  string
+}
+
+// HasSound: an audio sticker.
+func (m MediaRow) HasSound() bool { return m.SoundDirectPath != "" }
+
+// SoundPart is the sticker's sound as a media row of its own, to download it like one.
+func (m MediaRow) SoundPart() MediaRow {
+	return MediaRow{MessagePK: m.MessagePK, MediaType: "audio", Mime: m.SoundMime, Duration: m.SoundSeconds,
+		MediaKey: m.SoundMediaKey, DirectPath: m.SoundDirectPath, FileSHA256: m.SoundSHA256,
+		FileEncSHA256: m.SoundEncSHA256, LocalPath: m.SoundLocalPath, State: map[bool]string{true: MediaLocal, false: MediaRemote}[m.SoundLocalPath != ""]}
 }
 
 const (
@@ -119,26 +137,33 @@ func UpsertMedia(ctx context.Context, q DBTX, m MediaRow) error {
 	}
 	_, err := q.ExecContext(ctx, `
 		INSERT INTO media (message_pk, media_type, mime, file_name, size, width, height, duration, waveform, media_key,
-			direct_path, file_sha256, file_enc_sha256, thumbnail, local_path, state)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			direct_path, file_sha256, file_enc_sha256, thumbnail, local_path, state,
+			sound_mime, sound_direct_path, sound_media_key, sound_sha256, sound_enc_sha256, sound_seconds)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (message_pk) DO UPDATE SET
 			media_type = excluded.media_type, mime = excluded.mime, file_name = excluded.file_name,
 			size = excluded.size, width = excluded.width, height = excluded.height, duration = excluded.duration,
 			waveform = excluded.waveform, media_key = excluded.media_key, direct_path = excluded.direct_path,
 			file_sha256 = excluded.file_sha256, file_enc_sha256 = excluded.file_enc_sha256,
-			thumbnail = COALESCE(excluded.thumbnail, media.thumbnail)`,
+			thumbnail = COALESCE(excluded.thumbnail, media.thumbnail),
+			sound_mime = excluded.sound_mime, sound_direct_path = excluded.sound_direct_path,
+			sound_media_key = excluded.sound_media_key, sound_sha256 = excluded.sound_sha256,
+			sound_enc_sha256 = excluded.sound_enc_sha256, sound_seconds = excluded.sound_seconds`,
 		m.MessagePK, m.MediaType, m.Mime, m.FileName, m.Size, m.Width, m.Height, m.Duration, m.Waveform, m.MediaKey,
-		m.DirectPath, m.FileSHA256, m.FileEncSHA256, m.Thumbnail, m.LocalPath, m.State)
+		m.DirectPath, m.FileSHA256, m.FileEncSHA256, m.Thumbnail, m.LocalPath, m.State,
+		m.SoundMime, m.SoundDirectPath, m.SoundMediaKey, m.SoundSHA256, m.SoundEncSHA256, m.SoundSeconds)
 	return err
 }
 
 const mediaCols = `message_pk, media_type, mime, file_name, size, width, height, duration, waveform, media_key,
-	direct_path, file_sha256, file_enc_sha256, thumbnail, local_path, state`
+	direct_path, file_sha256, file_enc_sha256, thumbnail, local_path, state,
+	sound_mime, sound_direct_path, sound_media_key, sound_sha256, sound_enc_sha256, sound_seconds, sound_local_path`
 
 func scanMedia(s interface{ Scan(...any) error }) (MediaRow, error) {
 	var m MediaRow
 	err := s.Scan(&m.MessagePK, &m.MediaType, &m.Mime, &m.FileName, &m.Size, &m.Width, &m.Height, &m.Duration,
-		&m.Waveform, &m.MediaKey, &m.DirectPath, &m.FileSHA256, &m.FileEncSHA256, &m.Thumbnail, &m.LocalPath, &m.State)
+		&m.Waveform, &m.MediaKey, &m.DirectPath, &m.FileSHA256, &m.FileEncSHA256, &m.Thumbnail, &m.LocalPath, &m.State,
+		&m.SoundMime, &m.SoundDirectPath, &m.SoundMediaKey, &m.SoundSHA256, &m.SoundEncSHA256, &m.SoundSeconds, &m.SoundLocalPath)
 	return m, err
 }
 
@@ -172,6 +197,12 @@ func MediaFor(ctx context.Context, q DBTX, pks []int64) (map[int64]MediaRow, err
 
 func SetMediaLocal(ctx context.Context, q DBTX, pk int64, rel string) error {
 	_, err := q.ExecContext(ctx, `UPDATE media SET local_path = ?, state = 'local' WHERE message_pk = ?`, rel, pk)
+	return err
+}
+
+// SetSoundLocal: an audio sticker's sound is on disk.
+func SetSoundLocal(ctx context.Context, q DBTX, pk int64, rel string) error {
+	_, err := q.ExecContext(ctx, `UPDATE media SET sound_local_path = ? WHERE message_pk = ?`, rel, pk)
 	return err
 }
 

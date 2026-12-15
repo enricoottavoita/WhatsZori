@@ -13,6 +13,7 @@ export type SettingsSection =
   | 'accounts'
   | 'quick-replies'
   | 'backup'
+  | 'storage'
   | 'voice'
   | 'appearance'
   | 'notifications'

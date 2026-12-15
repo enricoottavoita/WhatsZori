@@ -12,6 +12,7 @@ import (
 	"github.com/whatszori/WhatsZori/internal/domain"
 	"github.com/whatszori/WhatsZori/internal/events"
 	"github.com/whatszori/WhatsZori/internal/notify"
+	"github.com/whatszori/WhatsZori/internal/sounds"
 )
 
 // toastWindow is WhatsZori's own notification popup: a small frameless window in the bottom-right
@@ -27,6 +28,47 @@ type toastWindow struct {
 	fn        func(notify.Response)
 	visible   bool
 	shownOnce bool
+	// the page is loaded on the first notification and put away after a quiet while; the window
+	// itself stays (creating one later would take focus, see primeToastWindow)
+	loading bool
+	idle    *time.Timer
+}
+
+// how long the notification page stays loaded after the last card went away
+const toastIdle = 3 * time.Minute
+
+const (
+	toastURL     = "/?window=toast"
+	toastIdleURL = "/?window=idle"
+)
+
+// load puts the notification page in the window; t.mu held.
+func (t *toastWindow) load() {
+	if t.ready || t.loading || t.win == nil {
+		return
+	}
+	t.loading = true
+	w := t.win
+	application.InvokeAsync(func() {
+		setMemoryTarget(w, false)
+		w.SetURL(toastURL)
+	})
+}
+
+// unload swaps the page for an empty one once nothing has been shown for toastIdle.
+func (t *toastWindow) unload() {
+	t.mu.Lock()
+	if t.visible || len(t.queue) > 0 || !t.ready || t.win == nil {
+		t.mu.Unlock()
+		return
+	}
+	t.ready = false
+	w := t.win
+	t.mu.Unlock()
+	application.InvokeAsync(func() {
+		w.SetURL(toastIdleURL)
+		setMemoryTarget(w, true)
+	})
 }
 
 const (
@@ -47,7 +89,7 @@ func (t *toastWindow) create() {
 		Title:            "WhatsZori notifications",
 		Width:            toastWidth,
 		Height:           120,
-		URL:              "/?window=toast",
+		URL:              toastIdleURL,
 		Frameless:        true,
 		AlwaysOnTop:      true,
 		Hidden:           true,
@@ -84,12 +126,16 @@ func (t *toastWindow) Show(n notify.Toast) error {
 		p.Avatar = "/wz-avatar/" + url.PathEscape(n.Chat)
 	}
 	if !n.Silent {
-		playNotificationSound()
+		sounds.PlaySystem()
 	}
 	t.mu.Lock()
+	if t.idle != nil {
+		t.idle.Stop()
+	}
 	if !t.ready {
-		// the page hasn't loaded yet; it picks these up with Ready()
+		// the page isn't loaded (yet, or any more); it picks these up with Ready()
 		t.queue = append(t.queue, p)
+		t.load()
 		t.mu.Unlock()
 		return nil
 	}
@@ -126,7 +172,7 @@ type Toasts struct{ t *toastWindow }
 func (s *Toasts) Ready() []domain.InAppToast {
 	s.t.mu.Lock()
 	defer s.t.mu.Unlock()
-	s.t.ready = true
+	s.t.ready, s.t.loading = true, false
 	q := s.t.queue
 	s.t.queue = nil
 	if q == nil {
@@ -145,6 +191,10 @@ func (s *Toasts) Resize(height int) {
 		t.mu.Lock()
 		was := t.visible
 		t.visible = false
+		if t.idle != nil {
+			t.idle.Stop()
+		}
+		t.idle = time.AfterFunc(toastIdle, t.unload)
 		t.mu.Unlock()
 		if was {
 			application.InvokeAsync(func() { hideToastWindow(t.win) })

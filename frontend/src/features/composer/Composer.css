@@ -288,3 +288,23 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* the card for a link being written */
+.wz-linkbar__thumb {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  flex: none;
+  overflow: hidden;
+  border-radius: var(--wz-radius-sm, 6px);
+  background: var(--wz-bg-secondary);
+  color: var(--wz-accent-text);
+}
+
+.wz-linkbar__thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}

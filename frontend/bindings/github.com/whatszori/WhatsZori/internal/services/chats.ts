@@ -45,6 +45,16 @@ export function CommunityGroups(jid: string): $CancellablePromise<domain$0.Commu
     return $Call.ByID(4228723670, jid);
 }
 
+/**
+ * CreateGroup makes a group with these members, us as owner, and an optional photo (square JPEG
+ * as base64). People whose privacy settings don't let us add them come back with the reason, as
+ * in AddMembers; the group is made anyway and an invite link reaches them. adminsShare: only
+ * admins may share recent messages with people they add (else every member may).
+ */
+export function CreateGroup(name: string, members: string[] | null, photo: string, adminsShare: boolean): $CancellablePromise<domain$0.CreatedGroup> {
+    return $Call.ByID(1521895108, name, members, photo, adminsShare);
+}
+
 export function CreateList(name: string): $CancellablePromise<domain$0.ChatList> {
     return $Call.ByID(3698982777, name);
 }
@@ -191,7 +201,8 @@ export function SetGroupPhoto(group: string, jpegBase64: string): $CancellablePr
 /**
  * SetGroupSetting switches one of the admins' settings: "announce" (only admins send),
  * "locked" (only admins edit the info), "approval" (admins approve new members) or "adminsAdd"
- * (only admins add members).
+ * (only admins add members) or "adminsShareHistory" (only admins share recent messages with
+ * people they add).
  */
 export function SetGroupSetting(group: string, key: string, on: boolean): $CancellablePromise<void> {
     return $Call.ByID(1118557974, group, key, on);

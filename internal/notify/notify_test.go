@@ -88,6 +88,9 @@ func TestSkips(t *testing.T) {
 	muted := alan
 	muted.Muted = true
 	h.c.Incoming(text(muted, "2", "muted"), muted)
+	hidden := alan
+	hidden.Hidden = true
+	h.c.Incoming(text(hidden, "5", "hidden"), hidden)
 	// looking at the chat
 	h.focused = true
 	h.c.SetActive(alan.JID)

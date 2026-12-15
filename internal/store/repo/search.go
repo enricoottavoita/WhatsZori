@@ -70,6 +70,8 @@ func (v View) Search(ctx context.Context, q DBTX, query, chat string, limit int)
 	rows, err := scanMessages(q.QueryContext(ctx, `
 		SELECT `+prefixed("m.", msgCols)+` FROM messages_fts f JOIN messages m ON m.pk = f.rowid
 		WHERE messages_fts MATCH ?1 AND (?2 = '' OR m.chat_jid = ?2)
+			-- a hidden chat is searched only from inside it
+			AND (?2 <> '' OR m.chat_jid NOT IN (SELECT jid FROM chats WHERE hidden = 1))
 		ORDER BY m.ts DESC, m.pk DESC LIMIT ?3`, fq, chat, limit))
 	if err != nil {
 		return nil, err

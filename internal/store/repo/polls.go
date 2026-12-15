@@ -68,12 +68,19 @@ func PollOf(raw []byte) (*waE2E.PollCreationMessage, bool) {
 	if proto.Unmarshal(raw, &msg) != nil {
 		return nil, false
 	}
-	for _, p := range []*waE2E.PollCreationMessage{msg.GetPollCreationMessage(), msg.GetPollCreationMessageV2(), msg.GetPollCreationMessageV3()} {
+	p := PollCreation(&msg)
+	return p, p != nil
+}
+
+// PollCreation is the poll in msg, in whichever of its versions it came (nil: none).
+func PollCreation(msg *waE2E.Message) *waE2E.PollCreationMessage {
+	for _, p := range []*waE2E.PollCreationMessage{msg.GetPollCreationMessage(), msg.GetPollCreationMessageV2(),
+		msg.GetPollCreationMessageV3(), msg.GetPollCreationMessageV5(), msg.GetPollCreationMessageV6()} {
 		if p != nil {
-			return p, true
+			return p
 		}
 	}
-	return nil, false
+	return nil
 }
 
 func optionHash(name string) string {
