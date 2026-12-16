@@ -1,6 +1,42 @@
 # Changelog
 
-## Unreleased (0.1.0)
+The main changes in each version. Every release, with its files and full notes, is on the
+[releases page](https://github.com/whatszori/WhatsZori/releases).
+
+## 1.4.0
+
+- Notification sounds: eight built-in ones or your own files, and a different one per chat
+- Audio stickers play their sound, muted until clicked; loud ones are turned down; any sticker can
+  get a sound of your choice
+- Spoilers for text, photos and videos
+- Edit and cancel events you created; the group setting for sharing recent history with new members
+- Hidden chats behind a password of their own; any chat in its own window
+- Link previews when you send a link; sticker packs
+- Start with the computer (optionally in the tray), a desktop shortcut, a welcome card
+- Settings → Storage; the unread count on the taskbar icon; less memory and a smaller download
+- macOS build
+- Fixed: chats read on the phone stayed unread after a long time away; messages could overlap
+  while scrolling; older audio stickers, spoilers and polls showed as unsupported
+
+## 1.3
+
+- A theme editor with gradients, and *Surprise me* for a random theme
+- Incoming calls: who is calling, decline, a call log
+- Group admin: members, admins, name, photo, description, invite links, join requests
+- The block list; fonts; search in settings
+
+## 1.2
+
+- App lock, with the chat history encrypted on disk
+- A backup of everything in one password-protected file
+- Voice and video notes as text, on your computer (whisper.cpp)
+- Quick replies, your own statuses, eight interface languages, ghost mode per number
+
+## 1.0 and 1.1
+
+The first stable versions, and several WhatsApp numbers in one window.
+
+## 0.1.0
 
 The first version that covers daily use.
 

@@ -42,7 +42,7 @@ In the desktop app, any `.css` file in `<config>/themes/` shows up in Settings â
 as soon as you save. Start from [`examples/themes/dusk.css`](../examples/themes/dusk.css). The
 header comment (`@name`, `@id`, `@author`, `@version`, `@description`, `@mode light|dark`) is
 optional; with `@mode`, switching the theme on switches the app to that mode. Where the folder is
-and how loading works is in [WAILS.md](WAILS.md#themes-from-disk).
+and how loading works is in [building.md](building.md#the-data-folder).
 
 ### The theme editor
 

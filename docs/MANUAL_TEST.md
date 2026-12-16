@@ -1,8 +1,8 @@
-# Manual test with a real account
+# Testing with a real account
 
-Everything below needs a real WhatsApp account and a second phone (or a friend). None of it was run
-during development, only the unit tests in [BACKEND.md](BACKEND.md#tests). Tick things off as you
-go and note anything odd next to the step.
+The automated tests never connect to WhatsApp. This checklist covers what only a real account can
+show: logging in, history sync, two phones talking to each other. Run it before a release that
+touches the WhatsApp side, tick things off as you go, and note anything odd next to the step.
 
 You need:
 

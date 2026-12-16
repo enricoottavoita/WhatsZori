@@ -4,7 +4,7 @@ Thanks for wanting to help. A few things keep WhatsZori easy to work on.
 
 ## Setup
 
-See [Build from source](README.md#build-from-source). For interface work you rarely need the
+See [Building and running](docs/building.md). For interface work you rarely need the
 desktop shell: `cd frontend && npm run dev` runs the UI in a browser against a mock backend with
 demo chats.
 
@@ -43,7 +43,7 @@ wails3 task check
 - Commit messages: short, imperative, lower case (`add poll voting`, `fix composer losing draft`).
   One logical change per commit.
 - Non-obvious decisions go into [docs/DECISIONS.md](docs/DECISIONS.md), user-visible changes into
-  [docs/STATUS.md](docs/STATUS.md) and [CHANGELOG.md](CHANGELOG.md).
+  [CHANGELOG.md](CHANGELOG.md).
 
 ## Themes and plugins
 
@@ -59,4 +59,4 @@ The version lives in `build/config.yml`, with copies in a few other files. Chang
 node scripts/version.mjs set 0.2.0
 ```
 
-Optionally write the release text in `docs/releases/v0.2.0.md`; without it, GitHub lists the commits. Commit and push to `main`. The `release` workflow sees that `v0.2.0` isn't released yet, runs the checks, builds Windows and Linux, and publishes the release with the files and checksums. Pushes that don't change the version don't release anything.
+Optionally write the release text in `docs/releases/v0.2.0.md`; without it, GitHub lists the commits. Commit and push to `main`. The `release` workflow sees that `v0.2.0` isn't released yet, runs the checks, builds Windows, macOS and Linux, and publishes the release with the files and checksums. Pushes that don't change the version don't release anything.
